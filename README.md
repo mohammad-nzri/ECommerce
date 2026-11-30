@@ -25,6 +25,7 @@ from tab strips whose tabs are separate Razor partials.
 - [Database: migrations and seeding](#database-migrations-and-seeding)
 - [Error format](#error-format)
 - [Testing](#testing)
+- [Production readiness](#production-readiness)
 - [CI and Docker](#ci-and-docker)
 - [Postman](#postman)
 - [Screenshots](#screenshots)
@@ -225,7 +226,7 @@ Business rules (currency, page sizes, shipping, cancellation window, password po
 | POST | `/api/auth/register` | anonymous | Create a customer account, returns tokens |
 | POST | `/api/auth/login` | anonymous | Returns access and refresh token |
 | POST | `/api/auth/refresh` | anonymous | Rotates the refresh token |
-| POST | `/api/auth/logout` | user | Revokes a refresh token |
+| POST | `/api/auth/logout` | refresh token | Revokes the refresh token sent in the body |
 | GET | `/api/auth/me` | user | Current user |
 | GET | `/api/categories` | anonymous | Published categories |
 | GET | `/api/categories/{id}` | anonymous | |
@@ -450,21 +451,72 @@ and password hashing, and the order and auth flows through in-memory repositorie
 stock release on failure, refresh token rotation and reuse detection, lockout).
 
 **Integration tests** (`tests/ECommerce.IntegrationTests`) host the real application with
-`WebApplicationFactory` and a fresh database per test class. MongoDB is resolved in this order:
+`WebApplicationFactory` against a real MongoDB. MongoDB is resolved in this order:
 
 1. `ECOMMERCE_TEST_MONGO` environment variable, e.g.
    `mongodb://localhost:27017/?directConnection=true`
 2. A `mongo:7.0` replica-set container started with Testcontainers (requires Docker)
 3. Otherwise the tests are reported as **skipped**, not failed
 
-They cover the auth flow, refresh rotation, catalog permissions, checkout with idempotent replay,
-concurrent orders for the last unit, status transitions with restock, and the admin sign-in and
-tabbed pages.
+They cover the auth flow and token handling, admin and API authorization, catalog permissions,
+checkout and idempotent replay, parallel orders and parallel same-key requests, failures in the
+middle of checkout, cache invalidation, and the admin sign-in and tabbed pages. The checkout
+consistency tests run twice, once with transactions and once without, so both code paths stay
+covered.
 
 ```powershell
 $env:ECOMMERCE_TEST_MONGO = "mongodb://localhost:27017/?directConnection=true"
 dotnet test
 ```
+
+### Test database isolation
+
+- Every test gets its own `WebApplicationFactory` and its own database, named
+  `ecommerce_test_<run timestamp>_<run id>_<random>`. Migrations and seed data run against it, so each
+  test starts from the same known state no matter what ran before or in parallel.
+- The factory drops its database when the test finishes. At the end of the run every database that
+  still carries the run prefix (for example after a crashed test) is dropped as well.
+- Nothing is shared between tests except the MongoDB server, so tests can be run in any order, singly
+  or all together, and repeatedly against the same server. Database names are unique per run, so two
+  runs on the same server do not interfere either.
+- Product ids, emails and idempotency keys are generated per test; assertions read the database
+  directly (`ApiFactory.Collection(...)`) where the API's cache could hide a problem.
+
+## Production readiness
+
+Pre-release review of the parts that usually go wrong in a shop backend, with the tests that prove
+each point.
+
+| Area | How it is handled | Tests |
+| --- | --- | --- |
+| Refresh tokens | 48 random bytes, only the SHA-256 hash is stored. Rotated on every use; the rotation is a conditional write, so two parallel refreshes with the same token cannot both succeed. Presenting a rotated or revoked token revokes the whole token family. Expiry is enforced; logout revokes. | `SecurityTests`, `AuthServiceTests` |
+| Passwords | BCrypt (SHA-384 pre-hash, work factor 12, per-hash salt). Older hashes with a lower work factor are upgraded on the next successful login. Lockout after repeated failures. | `PasswordHashingTests`, `SecurityTests`, `AuthServiceTests` |
+| Access tokens | HMAC-SHA256 only (`alg` pinned), issuer, audience, lifetime and signature validated, 30 s clock skew. | `SecurityTests.Tampered_access_token_is_rejected` |
+| Admin authorization | Every admin controller derives from `BaseAdminController`: admin cookie scheme + `AccessAdminPanel`, plus a section permission (`ManageCatalog`, `ManageOrders`, `ManageSettings`). Bearer tokens are not accepted by admin pages. The signed-in user is re-checked on every admin request, so disabling an account or removing its permission ends the session immediately. All admin POSTs require an antiforgery token. | `AuthorizationCoverageTests`, `SecurityTests`, `AdminPanelTests` |
+| API authorization | Every non-GET API action requires authentication or a permission, apart from register/login/refresh/logout. A reflection test fails the build when a new action is added without it. | `AuthorizationCoverageTests` |
+| Overselling | One guarded `$inc` per line with `stockQuantity >= qty` in the filter. Stock can never go negative and the sum sold always equals the stock taken. | `ConsistencyTests` (8 buyers for 1 unit; 10 buyers with mixed quantities for 7 units) |
+| Idempotency | Unique index on `userId + idempotencyKey` plus a request fingerprint. Parallel requests with one key produce one order; the others return it as a replay, whether they lose on the index, find the cart already emptied or find the stock already taken by the winner. | `ConsistencyTests.Parallel_requests_with_the_same_key_create_one_order`, `PlaceOrderFailureTests` |
+| Multi-step writes | On a replica set, stock reservations, order insert and cart reset run in one transaction (retried on transient errors). Without transactions, reservations are released if anything fails before the order is stored; once the order is stored it is the commit point and a failure to empty the cart is logged, not undone. Status changes use an expected-state filter, so concurrent cancellations restock once. | `ConsistencyTests` (both modes), `PlaceOrderFailureTests`, `ChangeOrderStatusCommandHandlerTests` |
+| Caching | Product, category, setting and permission caches are cleared by event handlers after inserts, updates, deletes, orders, cancellations and released stock. Settings are cached as JSON, so callers cannot change the cached copy. | `CachingTests`, `MemoryCacheBaseTests` |
+
+### Before going live
+
+- Set `Jwt__SigningKey` to a random value of at least 32 characters and keep it out of source control.
+- Run MongoDB as a replica set (Atlas, or three nodes) so the transactional path is used; enable
+  authentication and TLS and put credentials in the connection string through secrets.
+- Serve the application over HTTPS only. Behind a reverse proxy that terminates TLS, add the
+  forwarded-headers middleware (`app.UseForwardedHeaders()` with your proxy's address) so the admin
+  cookie is issued as `Secure`.
+- Persist ASP.NET Core data protection keys (shared volume, Redis or blob storage) when running more
+  than one instance, otherwise admin cookies and antiforgery tokens stop working across instances.
+- The cache is in-process. With several instances, either keep cache durations short or replace
+  `ICacheBase` with a distributed implementation and publish invalidations to all nodes.
+- Access tokens stay valid until they expire (15 minutes by default) after an account is disabled;
+  shorten `Jwt:AccessTokenMinutes` if that window is too long.
+- Without a replica set, a crash between "order cancelled" and "stock returned" can leave stock lower
+  than it should be. The replica-set setup does not have this gap.
+- Review the rate limit on `/api/auth/*` (`RateLimiting:AuthPermitLimit`) for your traffic and put the
+  API behind a gateway or WAF for wider rate limiting.
 
 ## CI and Docker
 
