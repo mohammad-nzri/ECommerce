@@ -1,0 +1,75 @@
+using ECommerce.Application.DTOs.Catalog;
+using FluentValidation;
+
+namespace ECommerce.Application.Validators;
+
+public sealed class CategoryRequestValidator : AbstractValidator<CategoryRequest>
+{
+    public CategoryRequestValidator()
+    {
+        RuleFor(x => x.Name).NotEmpty().MaximumLength(100);
+        RuleFor(x => x.Slug).MaximumLength(120).Matches(SlugRules.Pattern).When(x => !string.IsNullOrWhiteSpace(x.Slug))
+            .WithMessage(SlugRules.Message);
+        RuleFor(x => x.Description).MaximumLength(1000);
+        RuleFor(x => x.DisplayOrder).GreaterThanOrEqualTo(0);
+        RuleFor(x => x.MetaTitle).MaximumLength(200);
+        RuleFor(x => x.MetaDescription).MaximumLength(400);
+    }
+}
+
+public sealed class ProductRequestValidator : AbstractValidator<ProductRequest>
+{
+    public ProductRequestValidator()
+    {
+        RuleFor(x => x.Name).NotEmpty().MaximumLength(200);
+        RuleFor(x => x.Sku).NotEmpty().MaximumLength(64).Matches("^[A-Za-z0-9-_]+$")
+            .WithMessage("SKU may only contain letters, digits, '-' and '_'.");
+        RuleFor(x => x.Slug).MaximumLength(220).Matches(SlugRules.Pattern).When(x => !string.IsNullOrWhiteSpace(x.Slug))
+            .WithMessage(SlugRules.Message);
+        RuleFor(x => x.CategoryId).NotEmpty();
+        RuleFor(x => x.Price).GreaterThan(0).PrecisionScale(18, 2, ignoreTrailingZeros: true);
+        RuleFor(x => x.OldPrice).GreaterThan(x => x.Price).When(x => x.OldPrice.HasValue)
+            .WithMessage("Old price must be greater than the current price.");
+        RuleFor(x => x.StockQuantity).GreaterThanOrEqualTo(0);
+        RuleFor(x => x.LowStockThreshold).GreaterThanOrEqualTo(0);
+        RuleFor(x => x.ShortDescription).MaximumLength(500);
+        RuleFor(x => x.Tags).Must(t => t.Count <= 20).WithMessage("A product can have at most 20 tags.");
+        RuleForEach(x => x.Pictures).ChildRules(picture =>
+        {
+            picture.RuleFor(p => p.Url).NotEmpty().MaximumLength(1000)
+                .Must(url => Uri.TryCreate(url, UriKind.Absolute, out _) || url.StartsWith('/'))
+                .WithMessage("Picture URL must be absolute or start with '/'.");
+        });
+        RuleFor(x => x.MetaTitle).MaximumLength(200);
+        RuleFor(x => x.MetaDescription).MaximumLength(400);
+    }
+}
+
+public sealed class ProductListQueryValidator : AbstractValidator<ProductListQuery>
+{
+    private static readonly string[] SortFields = ["name", "price", "newest", "stock"];
+    private static readonly string[] SortDirections = ["asc", "desc"];
+
+    public ProductListQueryValidator()
+    {
+        RuleFor(x => x.Page).GreaterThanOrEqualTo(1);
+        RuleFor(x => x.PageSize).InclusiveBetween(1, 1000).When(x => x.PageSize.HasValue);
+        RuleFor(x => x.Search).MaximumLength(100);
+        RuleFor(x => x.MinPrice).GreaterThanOrEqualTo(0).When(x => x.MinPrice.HasValue);
+        RuleFor(x => x.MaxPrice).GreaterThanOrEqualTo(x => x.MinPrice ?? 0).When(x => x.MaxPrice.HasValue);
+        RuleFor(x => x.SortBy)
+            .Must(v => SortFields.Contains(v!, StringComparer.OrdinalIgnoreCase))
+            .When(x => !string.IsNullOrEmpty(x.SortBy))
+            .WithMessage($"SortBy must be one of: {string.Join(", ", SortFields)}.");
+        RuleFor(x => x.SortDirection)
+            .Must(v => SortDirections.Contains(v!, StringComparer.OrdinalIgnoreCase))
+            .When(x => !string.IsNullOrEmpty(x.SortDirection))
+            .WithMessage("SortDirection must be 'asc' or 'desc'.");
+    }
+}
+
+internal static class SlugRules
+{
+    public const string Pattern = "^[a-z0-9]+(?:-[a-z0-9]+)*$";
+    public const string Message = "Slug may only contain lowercase letters, digits and single hyphens.";
+}
