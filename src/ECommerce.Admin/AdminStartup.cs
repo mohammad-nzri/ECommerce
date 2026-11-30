@@ -29,6 +29,7 @@ public sealed class AdminStartup : IStartupPipeline
                 options.Cookie.Path = "/admin";
                 options.ExpireTimeSpan = TimeSpan.FromHours(8);
                 options.SlidingExpiration = true;
+                options.Events.OnValidatePrincipal = AdminPrincipalValidator.ValidateAsync;
             });
 
         services.Scan<IAdminTabProvider>(typeof(AdminStartup).Assembly);

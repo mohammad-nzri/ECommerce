@@ -71,6 +71,7 @@ public static class ServiceCollectionExtensions
                     ValidAudience = jwt.Audience,
                     ValidateIssuerSigningKey = true,
                     IssuerSigningKey = JwtTokenService.CreateSigningKey(jwt.SigningKey),
+                    ValidAlgorithms = [SecurityAlgorithms.HmacSha256],
                     ValidateLifetime = true,
                     ClockSkew = TimeSpan.FromSeconds(30)
                 };
