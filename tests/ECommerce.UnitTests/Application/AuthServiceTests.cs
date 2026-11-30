@@ -128,4 +128,42 @@ public class AuthServiceTests
 
         (await act.Should().ThrowAsync<AuthenticationFailedException>()).Which.Code.Should().Be("refresh_token_expired");
     }
+
+    [Fact]
+    public async Task Login_upgrades_a_weak_password_hash()
+    {
+        var service = CreateService();
+        await service.RegisterAsync(Registration());
+        var user = _users.Documents.Single();
+        user.PasswordHash = BCrypt.Net.BCrypt.EnhancedHashPassword("Passw0rdX", 10);
+        await _users.UpdateAsync(user);
+
+        await service.LoginAsync(new LoginRequest { Email = "jane@example.com", Password = "Passw0rdX" });
+
+        var stored = _users.Documents.Single().PasswordHash;
+        stored.Should().NotBe(user.PasswordHash);
+        new BCryptPasswordHasher().NeedsRehash(stored).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Logout_revokes_the_refresh_token()
+    {
+        var service = CreateService();
+        var registered = await service.RegisterAsync(Registration());
+
+        await service.RevokeAsync(new RefreshTokenRequest { RefreshToken = registered.RefreshToken });
+
+        var act = () => service.RefreshAsync(new RefreshTokenRequest { RefreshToken = registered.RefreshToken });
+        await act.Should().ThrowAsync<AuthenticationFailedException>();
+    }
+
+    [Fact]
+    public async Task Refresh_tokens_are_stored_as_hashes_only()
+    {
+        var registered = await CreateService().RegisterAsync(Registration());
+
+        var stored = _users.Documents.Single().RefreshTokens.Single();
+        stored.TokenHash.Should().NotContain(registered.RefreshToken);
+        stored.TokenHash.Should().MatchRegex("^[0-9A-F]{64}$");
+    }
 }

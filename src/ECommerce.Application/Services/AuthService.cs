@@ -192,6 +192,9 @@ public sealed class AuthService : IAuthService
         user.LockoutEndUtc = null;
         user.LastLoginUtc = now;
 
+        if (_passwordHasher.NeedsRehash(user.PasswordHash))
+            user.PasswordHash = _passwordHasher.Hash(request.Password);
+
         return user;
     }
 
