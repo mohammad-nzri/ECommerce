@@ -78,7 +78,7 @@ public sealed class AuthService : IAuthService
         await _users.InsertAsync(user, cancellationToken);
         _logger.LogInformation("User {UserId} registered", user.Id);
 
-        return await IssueTokensAsync(user, familyId: null, security, cancellationToken);
+        return (await IssueTokensAsync(user, familyId: null, security, cancellationToken))!;
     }
 
     public async Task<AuthResponse> LoginAsync(LoginRequest request, CancellationToken cancellationToken = default)
@@ -86,7 +86,7 @@ public sealed class AuthService : IAuthService
         var user = await VerifyCredentialsAsync(request, cancellationToken);
         var security = await _settingService.LoadAsync<SecuritySettings>(cancellationToken);
 
-        return await IssueTokensAsync(user, familyId: null, security, cancellationToken);
+        return (await IssueTokensAsync(user, familyId: null, security, cancellationToken))!;
     }
 
     public async Task<UserDto> ValidateCredentialsAsync(LoginRequest request, CancellationToken cancellationToken = default)
@@ -127,8 +127,31 @@ public sealed class AuthService : IAuthService
         var security = await _settingService.LoadAsync<SecuritySettings>(cancellationToken);
         token.RevokedOnUtc = now;
 
-        var response = await IssueTokensAsync(user, token.FamilyId, security, cancellationToken, previous: token);
+        // Only one request may rotate a given token. The write is conditional on the token still being
+        // active in the database; a parallel request that already rotated it makes this one a reuse.
+        var response = await IssueTokensAsync(user, token.FamilyId, security, cancellationToken, previous: token,
+            expectedState: u => u.RefreshTokens.Any(t => t.TokenHash == hash && t.RevokedOnUtc == null));
+
+        if (response is null)
+        {
+            await RevokeFamilyAsync(user.Id, token.FamilyId, now, cancellationToken);
+            _logger.LogWarning("Refresh token for user {UserId} was rotated concurrently; token family {FamilyId} revoked", user.Id, token.FamilyId);
+            throw new AuthenticationFailedException("refresh_token_reused", "The refresh token has already been used.");
+        }
+
         return response;
+    }
+
+    private async Task RevokeFamilyAsync(string userId, string familyId, DateTime now, CancellationToken cancellationToken)
+    {
+        var current = await _users.GetByIdAsync(userId, cancellationToken);
+        if (current is null)
+            return;
+
+        foreach (var related in current.RefreshTokens.Where(t => t.FamilyId == familyId && t.RevokedOnUtc is null))
+            related.RevokedOnUtc = now;
+
+        await _users.UpdateAsync(current, cancellationToken);
     }
 
     public async Task RevokeAsync(RefreshTokenRequest request, CancellationToken cancellationToken = default)
@@ -198,12 +221,14 @@ public sealed class AuthService : IAuthService
         return user;
     }
 
-    private async Task<AuthResponse> IssueTokensAsync(
+    /// <returns>The new tokens, or null when <paramref name="expectedState"/> no longer matched the stored user.</returns>
+    private async Task<AuthResponse?> IssueTokensAsync(
         User user,
         string? familyId,
         SecuritySettings security,
         CancellationToken cancellationToken,
-        RefreshToken? previous = null)
+        RefreshToken? previous = null,
+        System.Linq.Expressions.Expression<Func<User, bool>>? expectedState = null)
     {
         var now = UtcNow;
         var accessToken = _tokenService.CreateAccessToken(user);
@@ -224,7 +249,10 @@ public sealed class AuthService : IAuthService
         user.RefreshTokens.Add(refreshToken);
         PruneRefreshTokens(user, now);
 
-        await _users.UpdateAsync(user, cancellationToken);
+        if (expectedState is null)
+            await _users.UpdateAsync(user, cancellationToken);
+        else if (!await _users.UpdateAsync(user, expectedState, cancellationToken))
+            return null;
 
         return new AuthResponse
         {
