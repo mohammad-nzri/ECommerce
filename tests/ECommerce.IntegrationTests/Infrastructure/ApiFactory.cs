@@ -1,12 +1,14 @@
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
+using MongoDB.Bson;
 using MongoDB.Driver;
 
 namespace ECommerce.IntegrationTests.Infrastructure;
 
 /// <summary>
-/// Hosts the real application against a database that only this factory uses.
+/// Hosts the real application against a database that only this factory uses. The database is
+/// created on first start (migrations + seed) and dropped on dispose.
 /// </summary>
 public sealed class ApiFactory : WebApplicationFactory<Program>
 {
@@ -16,14 +18,23 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
     public const string CustomerPassword = "Customer123!";
 
     private readonly string _connectionString;
+    private readonly bool _useTransactions;
 
-    public ApiFactory(string connectionString)
+    public ApiFactory(string connectionString, string databaseName, bool useTransactions = true)
     {
         _connectionString = connectionString;
-        DatabaseName = $"ecommerce_test_{Guid.NewGuid():N}";
+        _useTransactions = useTransactions;
+        DatabaseName = databaseName;
     }
 
     public string DatabaseName { get; }
+
+    /// <summary>
+    /// Direct access to the test database, for assertions on what was actually stored.
+    /// </summary>
+    public IMongoDatabase Database => new MongoClient(_connectionString).GetDatabase(DatabaseName);
+
+    public IMongoCollection<BsonDocument> Collection(string name) => Database.GetCollection<BsonDocument>(name);
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
@@ -33,6 +44,7 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
         {
             ["Mongo:ConnectionString"] = _connectionString,
             ["Mongo:Database"] = DatabaseName,
+            ["Mongo:UseTransactions"] = _useTransactions ? "true" : "false",
             ["Jwt:SigningKey"] = "integration-tests-signing-key-0123456789abcdef",
             ["Seed:InitializeDatabase"] = "true",
             ["Seed:SampleData"] = "true",
@@ -63,7 +75,7 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
             }
             catch (MongoException)
             {
-                // Best effort; the database name is unique so a leftover does not affect other runs.
+                // MongoFixture removes anything left over at the end of the run.
             }
         }
     }

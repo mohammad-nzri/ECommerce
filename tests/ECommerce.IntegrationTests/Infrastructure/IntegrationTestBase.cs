@@ -3,6 +3,8 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using MongoDB.Bson;
+using MongoDB.Driver;
 
 namespace ECommerce.IntegrationTests.Infrastructure;
 
@@ -24,10 +26,18 @@ public abstract class IntegrationTestBase : IAsyncLifetime
 
     protected ApiFactory Factory => _factory ?? throw new InvalidOperationException("MongoDB is not available.");
 
+    protected MongoFixture Mongo => _mongo;
+
+    /// <summary>
+    /// Override to run a test class against a server without multi-document transactions, which
+    /// exercises the compensation path.
+    /// </summary>
+    protected virtual bool UseTransactions => true;
+
     public Task InitializeAsync()
     {
         if (_mongo.IsAvailable)
-            _factory = new ApiFactory(_mongo.ConnectionString!);
+            _factory = new ApiFactory(_mongo.ConnectionString!, _mongo.CreateDatabaseName(), UseTransactions);
         return Task.CompletedTask;
     }
 
@@ -75,6 +85,72 @@ public abstract class IntegrationTestBase : IAsyncLifetime
     {
         using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         return document.RootElement.TryGetProperty("code", out var code) ? code.GetString() : null;
+    }
+
+    protected async Task<ProductResult> CreateProductAsync(int stock, decimal price = 25m)
+    {
+        var admin = await LoginAsync(ApiFactory.AdminEmail, ApiFactory.AdminPassword);
+        using var client = CreateClient(admin.AccessToken);
+        var categories = await client.GetFromJsonAsync<List<CategoryResult>>("/api/categories", Json);
+
+        var response = await client.PostAsJsonAsync("/api/products", new
+        {
+            name = $"Checkout item {Guid.NewGuid():N}"[..30],
+            sku = $"CO-{Guid.NewGuid():N}"[..20],
+            categoryId = categories![0].Id,
+            price,
+            stockQuantity = stock
+        });
+        response.StatusCode.Should().Be(HttpStatusCode.Created, await response.Content.ReadAsStringAsync());
+        return await ReadAsync<ProductResult>(response);
+    }
+
+    protected async Task<int> StockOfAsync(string productId)
+    {
+        using var client = CreateClient();
+        var product = await client.GetFromJsonAsync<ProductResult>($"/api/products/{productId}", Json);
+        return product!.StockQuantity;
+    }
+
+    protected static Task<HttpResponseMessage> AddToCartAsync(HttpClient client, string productId, int quantity) =>
+        client.PostAsJsonAsync("/api/cart/items", new { productId, quantity });
+
+    protected static Task<HttpResponseMessage> PlaceOrderAsync(HttpClient client, string? key)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Post, "/api/orders") { Content = JsonContent.Create(new { shippingAddress = Address() }) };
+        if (key is not null)
+            request.Headers.Add("Idempotency-Key", key);
+        return client.SendAsync(request);
+    }
+
+    /// <summary>
+    /// Reads the stock level straight from MongoDB, bypassing the API and its cache.
+    /// </summary>
+    protected async Task<int> StockInDatabaseAsync(string productId)
+    {
+        var document = await Factory.Collection("products").Find(IdFilter(productId)).FirstAsync();
+        return document["stockQuantity"].ToInt32();
+    }
+
+    protected static FilterDefinition<BsonDocument> IdFilter(string id) =>
+        ObjectId.TryParse(id, out var objectId)
+            ? Builders<BsonDocument>.Filter.Or(Builders<BsonDocument>.Filter.Eq("_id", objectId), Builders<BsonDocument>.Filter.Eq("_id", id))
+            : Builders<BsonDocument>.Filter.Eq("_id", id);
+
+    protected async Task<string> AdminTokenAsync() => (await LoginAsync(ApiFactory.AdminEmail, ApiFactory.AdminPassword)).AccessToken;
+
+    protected async Task UpdateProductAsync(ProductResult product, decimal? price = null, int? stock = null)
+    {
+        using var client = CreateClient(await AdminTokenAsync());
+        var response = await client.PutAsJsonAsync($"/api/products/{product.Id}", new
+        {
+            name = product.Name,
+            sku = product.Sku,
+            categoryId = product.CategoryId,
+            price = price ?? product.Price,
+            stockQuantity = stock ?? product.StockQuantity
+        });
+        response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
     }
 
     protected static object Address() => new

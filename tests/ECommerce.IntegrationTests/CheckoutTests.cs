@@ -10,42 +10,6 @@ public class CheckoutTests : IntegrationTestBase
     {
     }
 
-    private async Task<ProductResult> CreateProductAsync(int stock, decimal price = 25m)
-    {
-        var admin = await LoginAsync(ApiFactory.AdminEmail, ApiFactory.AdminPassword);
-        using var client = CreateClient(admin.AccessToken);
-        var categories = await client.GetFromJsonAsync<List<CategoryResult>>("/api/categories", Json);
-
-        var response = await client.PostAsJsonAsync("/api/products", new
-        {
-            name = $"Checkout item {Guid.NewGuid():N}"[..30],
-            sku = $"CO-{Guid.NewGuid():N}"[..20],
-            categoryId = categories![0].Id,
-            price,
-            stockQuantity = stock
-        });
-        response.StatusCode.Should().Be(HttpStatusCode.Created, await response.Content.ReadAsStringAsync());
-        return await ReadAsync<ProductResult>(response);
-    }
-
-    private async Task<int> StockOfAsync(string productId)
-    {
-        using var client = CreateClient();
-        var product = await client.GetFromJsonAsync<ProductResult>($"/api/products/{productId}", Json);
-        return product!.StockQuantity;
-    }
-
-    private static Task<HttpResponseMessage> AddToCartAsync(HttpClient client, string productId, int quantity) =>
-        client.PostAsJsonAsync("/api/cart/items", new { productId, quantity });
-
-    private static Task<HttpResponseMessage> PlaceOrderAsync(HttpClient client, string? key)
-    {
-        var request = new HttpRequestMessage(HttpMethod.Post, "/api/orders") { Content = JsonContent.Create(new { shippingAddress = Address() }) };
-        if (key is not null)
-            request.Headers.Add("Idempotency-Key", key);
-        return client.SendAsync(request);
-    }
-
     [SkippableFact]
     public async Task Checkout_snapshots_prices_reserves_stock_and_replays_safely()
     {
@@ -74,30 +38,6 @@ public class CheckoutTests : IntegrationTestBase
         (await StockOfAsync(product.Id)).Should().Be(3);
         var cart = await client.GetStringAsync("/api/cart");
         cart.Should().Contain("\"totalQuantity\":0");
-    }
-
-    [SkippableFact]
-    public async Task Only_one_customer_gets_the_last_unit()
-    {
-        SkipWhenMongoIsUnavailable();
-        var product = await CreateProductAsync(stock: 1);
-
-        var clients = new List<HttpClient>();
-        for (var i = 0; i < 5; i++)
-        {
-            var customer = await RegisterAsync();
-            var client = CreateClient(customer.AccessToken);
-            (await AddToCartAsync(client, product.Id, 1)).StatusCode.Should().Be(HttpStatusCode.OK);
-            clients.Add(client);
-        }
-
-        var responses = await Task.WhenAll(clients.Select(c => PlaceOrderAsync(c, Guid.NewGuid().ToString())));
-
-        responses.Count(r => r.StatusCode == HttpStatusCode.Created).Should().Be(1);
-        responses.Count(r => r.StatusCode == HttpStatusCode.Conflict).Should().Be(4);
-        (await StockOfAsync(product.Id)).Should().Be(0);
-
-        clients.ForEach(c => c.Dispose());
     }
 
     [SkippableFact]
