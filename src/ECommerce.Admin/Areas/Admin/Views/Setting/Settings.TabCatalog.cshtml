@@ -1,0 +1,5 @@
+@model SettingsModel
+<admin-field asp-for="Catalog.DefaultPageSize" label="Default page size" hint="Used when a client does not send pageSize." />
+<admin-field asp-for="Catalog.MaxPageSize" label="Maximum page size" hint="Larger pageSize values are capped to this." />
+<admin-field asp-for="Catalog.ShowOutOfStockProducts" label="Show out-of-stock products in listings" />
+<admin-field asp-for="Catalog.ProductCacheMinutes" label="Product cache duration" addon="minutes" hint="Product details are cached for this long. 0 disables caching." />

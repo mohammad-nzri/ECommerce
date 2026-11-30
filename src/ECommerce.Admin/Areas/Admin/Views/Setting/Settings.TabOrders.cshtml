@@ -1,0 +1,12 @@
+@model SettingsModel
+@{
+    var currency = Model.General.Currency;
+}
+<admin-field asp-for="Orders.OrderNumberPrefix" label="Order number prefix" hint="Order numbers look like PREFIX-20261130-7F3K2Q." />
+<admin-field asp-for="Orders.MinimumOrderTotal" label="Minimum order total" addon="@currency" hint="0 means no minimum." />
+<admin-field asp-for="Orders.MaxQuantityPerItem" label="Maximum quantity per product" />
+<admin-field asp-for="Orders.ShippingFlatRate" label="Flat shipping rate" addon="@currency" />
+<admin-field asp-for="Orders.FreeShippingThreshold" label="Free shipping from" addon="@currency" hint="0 disables free shipping." />
+<h2 class="h6 text-uppercase text-body-secondary mt-4 mb-3">Cancellation</h2>
+<admin-field asp-for="Orders.AllowCustomerCancelAfterPayment" label="Customers can cancel paid orders" />
+<admin-field asp-for="Orders.CustomerCancellationWindowHours" label="Cancellation window" addon="hours" hint="How long after purchase a paid order can still be cancelled by the customer." />

@@ -1,0 +1,29 @@
+@model OrderDto
+@{
+    ViewData["Title"] = $"Order {Model.OrderNumber}";
+}
+<div class="admin-page-header">
+    <div>
+        <h1 class="h4 mb-0">Order @Model.OrderNumber <partial name="_StatusBadge" model="Model.Status" /></h1>
+        <a asp-action="List" class="small"><i class="bi bi-arrow-left"></i> Back to orders</a>
+    </div>
+    @if (Model.AllowedNextStatuses.Count > 0)
+    {
+        <form asp-action="ChangeStatus" asp-route-id="@Model.Id" method="post" class="d-flex gap-2 align-items-center">
+            <select name="Status" class="form-select form-select-sm" style="width:auto">
+                @foreach (var next in Model.AllowedNextStatuses)
+                {
+                    <option value="@next">Mark as @next</option>
+                }
+            </select>
+            <input name="Note" class="form-control form-control-sm" placeholder="Note (optional)" maxlength="500" />
+            <button type="submit" class="btn btn-sm btn-primary text-nowrap" data-confirm="Change the order status?">Update status</button>
+        </form>
+    }
+</div>
+
+<admin-tabstrip name="order-details">
+    <tab id="info" title="Order info" partial="_Details.TabInfo" />
+    <tab id="items" title="@($"Items ({Model.Items.Sum(i => i.Quantity)})")" partial="_Details.TabItems" />
+    <tab id="history" title="Status history" partial="_Details.TabHistory" />
+</admin-tabstrip>

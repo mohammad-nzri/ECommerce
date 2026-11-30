@@ -1,0 +1,51 @@
+@model OrderDto
+<div class="row g-4">
+    <div class="col-lg-6">
+        <h2 class="h6 text-uppercase text-body-secondary">Summary</h2>
+        <dl class="row mb-0">
+            <dt class="col-sm-5">Placed</dt><dd class="col-sm-7">@Model.CreatedOnUtc.ToString("yyyy-MM-dd HH:mm") UTC</dd>
+            <dt class="col-sm-5">Customer</dt><dd class="col-sm-7">@Model.CustomerEmail</dd>
+            <dt class="col-sm-5">Subtotal</dt><dd class="col-sm-7">@Model.Subtotal.ToString("N2") @Model.Currency</dd>
+            <dt class="col-sm-5">Shipping</dt><dd class="col-sm-7">@(Model.ShippingFee == 0 ? "Free" : $"{Model.ShippingFee:N2} {Model.Currency}")</dd>
+            <dt class="col-sm-5">Total</dt><dd class="col-sm-7 fw-semibold">@Model.Total.ToString("N2") @Model.Currency</dd>
+            @if (Model.PaidOnUtc.HasValue)
+            {
+                <dt class="col-sm-5">Paid</dt><dd class="col-sm-7">@Model.PaidOnUtc.Value.ToString("yyyy-MM-dd HH:mm")</dd>
+            }
+            @if (Model.ShippedOnUtc.HasValue)
+            {
+                <dt class="col-sm-5">Shipped</dt><dd class="col-sm-7">@Model.ShippedOnUtc.Value.ToString("yyyy-MM-dd HH:mm")</dd>
+            }
+            @if (Model.DeliveredOnUtc.HasValue)
+            {
+                <dt class="col-sm-5">Delivered</dt><dd class="col-sm-7">@Model.DeliveredOnUtc.Value.ToString("yyyy-MM-dd HH:mm")</dd>
+            }
+            @if (Model.CancelledOnUtc.HasValue)
+            {
+                <dt class="col-sm-5">Cancelled</dt><dd class="col-sm-7">@Model.CancelledOnUtc.Value.ToString("yyyy-MM-dd HH:mm")</dd>
+            }
+        </dl>
+    </div>
+    <div class="col-lg-6">
+        <h2 class="h6 text-uppercase text-body-secondary">Ship to</h2>
+        <address class="mb-3">
+            <strong>@Model.ShippingAddress.FullName</strong><br />
+            @Model.ShippingAddress.Line1<br />
+            @if (!string.IsNullOrEmpty(Model.ShippingAddress.Line2))
+            {
+                @Model.ShippingAddress.Line2<br />
+            }
+            @Model.ShippingAddress.PostalCode @Model.ShippingAddress.City<br />
+            @Model.ShippingAddress.Country
+            @if (!string.IsNullOrEmpty(Model.ShippingAddress.Phone))
+            {
+                <br /><i class="bi bi-telephone"></i> @Model.ShippingAddress.Phone
+            }
+        </address>
+        @if (!string.IsNullOrEmpty(Model.CustomerNote))
+        {
+            <h2 class="h6 text-uppercase text-body-secondary">Customer note</h2>
+            <p class="mb-0">@Model.CustomerNote</p>
+        }
+    </div>
+</div>

@@ -1,0 +1,48 @@
+@model OrderListModel
+@{
+    ViewData["Title"] = "Orders";
+    var pager = new PagerModel
+    {
+        Page = Model.Orders.Page,
+        TotalPages = Model.Orders.TotalPages,
+        UrlFor = p => Url.Action("List", new { status = Model.Status, page = p })!
+    };
+}
+<div class="admin-page-header">
+    <h1 class="h4 mb-0">Orders <span class="text-body-secondary fs-6">(@Model.Orders.TotalCount)</span></h1>
+</div>
+
+<ul class="nav nav-pills mb-3 gap-1">
+    <li class="nav-item"><a class="nav-link @(Model.Status is null ? "active" : null)" asp-action="List">All</a></li>
+    @foreach (var status in Enum.GetValues<OrderStatus>())
+    {
+        <li class="nav-item"><a class="nav-link @(Model.Status == status ? "active" : null)" asp-action="List" asp-route-status="@status">@status</a></li>
+    }
+</ul>
+
+<div class="card">
+    <div class="table-responsive">
+        <table class="table table-hover align-middle mb-0">
+            <thead><tr><th>Order</th><th>Placed</th><th>Customer</th><th class="text-center">Items</th><th>Status</th><th class="text-end">Total</th><th></th></tr></thead>
+            <tbody>
+            @foreach (var order in Model.Orders.Items)
+            {
+                <tr>
+                    <td class="fw-medium">@order.OrderNumber</td>
+                    <td>@order.CreatedOnUtc.ToString("yyyy-MM-dd HH:mm")</td>
+                    <td>@order.CustomerEmail</td>
+                    <td class="text-center">@order.ItemCount</td>
+                    <td><partial name="_StatusBadge" model="order.Status" /></td>
+                    <td class="text-end">@order.Total.ToString("N2") @order.Currency</td>
+                    <td class="text-end"><a asp-action="Details" asp-route-id="@order.Id" class="btn btn-sm btn-outline-primary">View</a></td>
+                </tr>
+            }
+            @if (Model.Orders.TotalCount == 0)
+            {
+                <tr><td colspan="7" class="text-center text-body-secondary py-4">No orders found.</td></tr>
+            }
+            </tbody>
+        </table>
+    </div>
+    <div class="card-footer bg-white"><partial name="_Pager" model="pager" /></div>
+</div>

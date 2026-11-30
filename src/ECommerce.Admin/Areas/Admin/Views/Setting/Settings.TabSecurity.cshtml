@@ -1,0 +1,36 @@
+@model SettingsModel
+<admin-field asp-for="Security.AllowRegistration" label="Allow new customer registrations" />
+<h2 class="h6 text-uppercase text-body-secondary mt-4 mb-3">Password policy</h2>
+<admin-field asp-for="Security.PasswordMinLength" label="Minimum length" addon="characters" />
+<admin-field asp-for="Security.PasswordRequireDigit" label="Require a digit" />
+<admin-field asp-for="Security.PasswordRequireUppercase" label="Require an uppercase letter" />
+<admin-field asp-for="Security.PasswordRequireNonAlphanumeric" label="Require a symbol" />
+<h2 class="h6 text-uppercase text-body-secondary mt-4 mb-3">Sign-in</h2>
+<admin-field asp-for="Security.MaxFailedLoginAttempts" label="Failed attempts before lockout" />
+<admin-field asp-for="Security.LockoutMinutes" label="Lockout duration" addon="minutes" />
+<admin-field asp-for="Security.RefreshTokenLifetimeDays" label="Refresh token lifetime" addon="days" />
+
+<h2 class="h6 text-uppercase text-body-secondary mt-4 mb-3">Permissions</h2>
+<div class="table-responsive">
+    <table class="table table-sm align-middle">
+        <thead><tr><th>Permission</th><th>Area</th><th class="text-center">Admin</th><th class="text-center">Customer</th></tr></thead>
+        <tbody>
+        @foreach (var permission in Model.Permissions.OrderBy(p => p.Area).ThenBy(p => p.DisplayName))
+        {
+            <tr>
+                <td>@permission.DisplayName <code class="small ms-1">@permission.SystemName</code></td>
+                <td>@permission.Area</td>
+                @foreach (var role in Enum.GetNames<UserRole>().Reverse())
+                {
+                    <td class="text-center">
+                        @if (permission.AllowedRoles.Contains(role, StringComparer.OrdinalIgnoreCase))
+                        {
+                            <i class="bi bi-check-lg text-success"></i>
+                        }
+                    </td>
+                }
+            </tr>
+        }
+        </tbody>
+    </table>
+</div>

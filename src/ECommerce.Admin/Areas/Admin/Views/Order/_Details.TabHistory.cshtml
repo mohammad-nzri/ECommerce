@@ -1,0 +1,28 @@
+@model OrderDto
+<ol class="admin-timeline">
+    @foreach (var change in Model.StatusHistory.OrderByDescending(h => h.ChangedOnUtc))
+    {
+        <li>
+            <div class="d-flex justify-content-between">
+                <span>
+                    @if (change.From.HasValue)
+                    {
+                        <partial name="_StatusBadge" model="change.From.Value" /> <i class="bi bi-arrow-right mx-1"></i>
+                    }
+                    <partial name="_StatusBadge" model="change.To" />
+                </span>
+                <span class="small text-body-secondary">@change.ChangedOnUtc.ToString("yyyy-MM-dd HH:mm") UTC</span>
+            </div>
+            <div class="small mt-1">
+                @if (!string.IsNullOrEmpty(change.ChangedBy))
+                {
+                    <span class="text-body-secondary">by @change.ChangedBy</span>
+                }
+                @if (!string.IsNullOrEmpty(change.Note))
+                {
+                    <div>@change.Note</div>
+                }
+            </div>
+        </li>
+    }
+</ol>

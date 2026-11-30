@@ -1,0 +1,6 @@
+@model SettingsModel
+<admin-field asp-for="General.StoreName" label="Store name" />
+<admin-field asp-for="General.StoreUrl" label="Store URL" type="url" />
+<admin-field asp-for="General.SupportEmail" label="Support email" type="email" />
+<admin-field asp-for="General.Currency" label="Currency" hint="ISO 4217 code shown on carts and orders, e.g. USD or EUR." />
+<admin-field asp-for="General.TimeZoneId" label="Time zone" hint="IANA or Windows time zone id." />

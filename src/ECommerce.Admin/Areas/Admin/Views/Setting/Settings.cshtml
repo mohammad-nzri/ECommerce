@@ -1,0 +1,22 @@
+@model SettingsModel
+@{
+    ViewData["Title"] = "Settings";
+}
+<form asp-action="Index" method="post">
+    <div class="admin-page-header">
+        <div>
+            <h1 class="h4 mb-0">Store settings</h1>
+            <div class="small text-body-secondary">Changes apply immediately; cached values are refreshed on save.</div>
+        </div>
+        <button type="submit" class="btn btn-primary"><i class="bi bi-check-lg"></i> Save</button>
+    </div>
+
+    <div asp-validation-summary="ModelOnly" class="alert alert-danger"></div>
+
+    <admin-tabstrip name="settings">
+        <tab id="general" title="General" partial="Settings.TabGeneral" />
+        <tab id="catalog" title="Catalog" partial="Settings.TabCatalog" />
+        <tab id="orders" title="Orders" partial="Settings.TabOrders" />
+        <tab id="security" title="Security" partial="Settings.TabSecurity" />
+    </admin-tabstrip>
+</form>

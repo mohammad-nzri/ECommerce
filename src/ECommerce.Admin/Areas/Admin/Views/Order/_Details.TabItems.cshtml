@@ -1,0 +1,22 @@
+@model OrderDto
+<p class="small text-body-secondary">Prices are the ones charged when the order was placed.</p>
+<table class="table align-middle">
+    <thead><tr><th>Product</th><th>SKU</th><th class="text-end">Unit price</th><th class="text-end">Qty</th><th class="text-end">Line total</th></tr></thead>
+    <tbody>
+    @foreach (var item in Model.Items)
+    {
+        <tr>
+            <td><a asp-controller="Product" asp-action="Edit" asp-route-id="@item.ProductId">@item.ProductName</a></td>
+            <td><code>@item.Sku</code></td>
+            <td class="text-end">@item.UnitPrice.ToString("N2")</td>
+            <td class="text-end">@item.Quantity</td>
+            <td class="text-end">@item.LineTotal.ToString("N2")</td>
+        </tr>
+    }
+    </tbody>
+    <tfoot>
+        <tr><td colspan="4" class="text-end">Subtotal</td><td class="text-end">@Model.Subtotal.ToString("N2")</td></tr>
+        <tr><td colspan="4" class="text-end">Shipping</td><td class="text-end">@Model.ShippingFee.ToString("N2")</td></tr>
+        <tr class="fw-semibold"><td colspan="4" class="text-end">Total</td><td class="text-end">@Model.Total.ToString("N2") @Model.Currency</td></tr>
+    </tfoot>
+</table>
