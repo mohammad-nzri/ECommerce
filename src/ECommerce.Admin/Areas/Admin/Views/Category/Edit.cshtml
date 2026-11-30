@@ -1,0 +1,18 @@
+@model CategoryModel
+@{
+    ViewData["Title"] = $"Edit category · {Model.Name}";
+}
+<form asp-action="Edit" asp-route-id="@Model.Id" method="post">
+    <div class="admin-page-header">
+        <div>
+            <h1 class="h4 mb-0">Edit category <span class="text-body-secondary">· @Model.Name</span></h1>
+            <a asp-action="List" class="small"><i class="bi bi-arrow-left"></i> Back to categories</a>
+        </div>
+        <div class="d-flex gap-2">
+            <button type="submit" class="btn btn-primary"><i class="bi bi-check-lg"></i> Save</button>
+            <button type="submit" form="delete-form" class="btn btn-outline-danger" data-confirm="Delete this category?"><i class="bi bi-trash"></i> Delete</button>
+        </div>
+    </div>
+    <partial name="_CreateOrUpdate" model="Model" />
+</form>
+<form id="delete-form" asp-action="Delete" asp-route-id="@Model.Id" method="post"></form>

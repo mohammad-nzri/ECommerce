@@ -1,0 +1,10 @@
+@model ProductModel
+<div asp-validation-summary="ModelOnly" class="alert alert-danger"></div>
+<input type="hidden" asp-for="Id" />
+
+<admin-tabstrip name="product-edit">
+    <tab id="info" title="Product info" partial="_CreateOrUpdate.TabInfo" />
+    <tab id="inventory" title="Inventory" partial="_CreateOrUpdate.TabInventory" />
+    <tab id="pictures" title="Pictures" partial="_CreateOrUpdate.TabPictures" />
+    <tab id="seo" title="SEO" partial="_CreateOrUpdate.TabSeo" />
+</admin-tabstrip>

@@ -1,0 +1,25 @@
+@model ProductModel
+@inject ECommerce.Application.Interfaces.Configuration.ISettingService SettingService
+@{
+    var currency = (await SettingService.LoadAsync<ECommerce.Domain.Settings.StoreSettings>()).Currency;
+}
+<admin-field asp-for="Name" />
+<admin-field asp-for="CategoryId" asp-items="Model.AvailableCategories" option-label="Select a category" />
+<admin-field asp-for="ShortDescription" rows="2" />
+<admin-field asp-for="FullDescription" rows="6" />
+<admin-field asp-for="Price" addon="@currency" />
+<admin-field asp-for="OldPrice" addon="@currency" />
+<admin-field asp-for="TagsText" />
+<admin-field asp-for="Published" />
+@if (Model.CreatedOnUtc.HasValue)
+{
+    <div class="row">
+        <div class="col-md-9 offset-md-3 small text-body-secondary">
+            Created @Model.CreatedOnUtc.Value.ToString("yyyy-MM-dd HH:mm") UTC
+            @if (Model.UpdatedOnUtc.HasValue)
+            {
+                <span>· updated @Model.UpdatedOnUtc.Value.ToString("yyyy-MM-dd HH:mm") UTC</span>
+            }
+        </div>
+    </div>
+}

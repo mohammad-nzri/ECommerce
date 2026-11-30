@@ -1,0 +1,6 @@
+@model CategoryModel
+<admin-field asp-for="Name" />
+<admin-field asp-for="Description" rows="4" />
+<admin-field asp-for="ParentCategoryId" asp-items="Model.AvailableParents" option-label="None (top level)" />
+<admin-field asp-for="DisplayOrder" />
+<admin-field asp-for="Published" />

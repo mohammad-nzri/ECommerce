@@ -1,0 +1,13 @@
+@model ProductModel
+<admin-field asp-for="Sku" />
+<admin-field asp-for="StockQuantity" addon="units" />
+<admin-field asp-for="LowStockThreshold" addon="units" />
+<div class="row">
+    <div class="col-md-9 offset-md-3">
+        <div class="alert alert-light border small mb-0">
+            <i class="bi bi-info-circle"></i>
+            Stock is reserved atomically when an order is placed and returned when an order is cancelled.
+            Editing the quantity here overwrites the current value.
+        </div>
+    </div>
+</div>
