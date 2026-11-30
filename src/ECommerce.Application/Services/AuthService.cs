@@ -1,0 +1,251 @@
+using ECommerce.Application.DTOs.Auth;
+using ECommerce.Application.Interfaces.Configuration;
+using ECommerce.Application.Interfaces.Persistence;
+using ECommerce.Application.Interfaces.Security;
+using ECommerce.Application.Mappings;
+using ECommerce.Domain.Entities;
+using ECommerce.Domain.Enums;
+using ECommerce.Domain.Exceptions;
+using ECommerce.Domain.Settings;
+using FluentValidation;
+using Microsoft.Extensions.Logging;
+
+namespace ECommerce.Application.Services;
+
+public sealed class AuthService : IAuthService
+{
+    private const int MaxStoredRefreshTokens = 10;
+
+    private readonly IRepository<User> _users;
+    private readonly IPasswordHasher _passwordHasher;
+    private readonly ITokenService _tokenService;
+    private readonly ISettingService _settingService;
+    private readonly ICurrentUser _currentUser;
+    private readonly IValidator<RegisterRequest> _registerValidator;
+    private readonly IValidator<LoginRequest> _loginValidator;
+    private readonly IValidator<RefreshTokenRequest> _refreshValidator;
+    private readonly TimeProvider _clock;
+    private readonly ILogger<AuthService> _logger;
+
+    public AuthService(
+        IRepository<User> users,
+        IPasswordHasher passwordHasher,
+        ITokenService tokenService,
+        ISettingService settingService,
+        ICurrentUser currentUser,
+        IValidator<RegisterRequest> registerValidator,
+        IValidator<LoginRequest> loginValidator,
+        IValidator<RefreshTokenRequest> refreshValidator,
+        TimeProvider clock,
+        ILogger<AuthService> logger)
+    {
+        _users = users;
+        _passwordHasher = passwordHasher;
+        _tokenService = tokenService;
+        _settingService = settingService;
+        _currentUser = currentUser;
+        _registerValidator = registerValidator;
+        _loginValidator = loginValidator;
+        _refreshValidator = refreshValidator;
+        _clock = clock;
+        _logger = logger;
+    }
+
+    private DateTime UtcNow => _clock.GetUtcNow().UtcDateTime;
+
+    public async Task<AuthResponse> RegisterAsync(RegisterRequest request, CancellationToken cancellationToken = default)
+    {
+        var security = await _settingService.LoadAsync<SecuritySettings>(cancellationToken);
+        if (!security.AllowRegistration)
+            throw new ForbiddenException("Registration is currently disabled.");
+
+        await _registerValidator.ValidateAndThrowAsync(request, cancellationToken);
+
+        var normalizedEmail = User.Normalize(request.Email);
+        if (await _users.AnyAsync(u => u.NormalizedEmail == normalizedEmail, cancellationToken))
+            throw new ConflictException("email_taken", "An account with this email already exists.");
+
+        var user = new User
+        {
+            Email = request.Email.Trim(),
+            NormalizedEmail = normalizedEmail,
+            FullName = request.FullName.Trim(),
+            PasswordHash = _passwordHasher.Hash(request.Password),
+            Role = UserRole.Customer,
+            CreatedOnUtc = UtcNow
+        };
+
+        await _users.InsertAsync(user, cancellationToken);
+        _logger.LogInformation("User {UserId} registered", user.Id);
+
+        return await IssueTokensAsync(user, familyId: null, security, cancellationToken);
+    }
+
+    public async Task<AuthResponse> LoginAsync(LoginRequest request, CancellationToken cancellationToken = default)
+    {
+        var user = await VerifyCredentialsAsync(request, cancellationToken);
+        var security = await _settingService.LoadAsync<SecuritySettings>(cancellationToken);
+
+        return await IssueTokensAsync(user, familyId: null, security, cancellationToken);
+    }
+
+    public async Task<UserDto> ValidateCredentialsAsync(LoginRequest request, CancellationToken cancellationToken = default)
+    {
+        var user = await VerifyCredentialsAsync(request, cancellationToken);
+        await _users.UpdateAsync(user, cancellationToken);
+        return user.ToDto();
+    }
+
+    public async Task<AuthResponse> RefreshAsync(RefreshTokenRequest request, CancellationToken cancellationToken = default)
+    {
+        await _refreshValidator.ValidateAndThrowAsync(request, cancellationToken);
+
+        var hash = _tokenService.HashRefreshToken(request.RefreshToken);
+        var user = await _users.FirstOrDefaultAsync(u => u.RefreshTokens.Any(t => t.TokenHash == hash), cancellationToken)
+            ?? throw new AuthenticationFailedException("invalid_refresh_token", "The refresh token is invalid.");
+
+        var token = user.RefreshTokens.First(t => t.TokenHash == hash);
+        var now = UtcNow;
+
+        if (token.RevokedOnUtc is not null)
+        {
+            foreach (var related in user.RefreshTokens.Where(t => t.FamilyId == token.FamilyId && t.RevokedOnUtc is null))
+                related.RevokedOnUtc = now;
+
+            await _users.UpdateAsync(user, cancellationToken);
+            _logger.LogWarning("Revoked refresh token reused for user {UserId}; token family {FamilyId} revoked", user.Id, token.FamilyId);
+
+            throw new AuthenticationFailedException("refresh_token_reused", "The refresh token has already been used.");
+        }
+
+        if (token.ExpiresOnUtc <= now)
+            throw new AuthenticationFailedException("refresh_token_expired", "The refresh token has expired.");
+
+        if (!user.IsActive)
+            throw new AuthenticationFailedException("account_disabled", "This account has been disabled.");
+
+        var security = await _settingService.LoadAsync<SecuritySettings>(cancellationToken);
+        token.RevokedOnUtc = now;
+
+        var response = await IssueTokensAsync(user, token.FamilyId, security, cancellationToken, previous: token);
+        return response;
+    }
+
+    public async Task RevokeAsync(RefreshTokenRequest request, CancellationToken cancellationToken = default)
+    {
+        await _refreshValidator.ValidateAndThrowAsync(request, cancellationToken);
+
+        var hash = _tokenService.HashRefreshToken(request.RefreshToken);
+        var user = await _users.FirstOrDefaultAsync(u => u.RefreshTokens.Any(t => t.TokenHash == hash), cancellationToken);
+        var token = user?.RefreshTokens.First(t => t.TokenHash == hash);
+
+        if (user is null || token is null || token.RevokedOnUtc is not null)
+            return;
+
+        token.RevokedOnUtc = UtcNow;
+        await _users.UpdateAsync(user, cancellationToken);
+    }
+
+    public async Task<UserDto> GetCurrentUserAsync(CancellationToken cancellationToken = default)
+    {
+        var userId = _currentUser.RequireUserId();
+        var user = await _users.GetByIdAsync(userId, cancellationToken)
+            ?? throw new NotFoundException(nameof(User), userId);
+
+        return user.ToDto();
+    }
+
+    private async Task<User> VerifyCredentialsAsync(LoginRequest request, CancellationToken cancellationToken)
+    {
+        await _loginValidator.ValidateAndThrowAsync(request, cancellationToken);
+
+        var normalizedEmail = User.Normalize(request.Email);
+        var user = await _users.FirstOrDefaultAsync(u => u.NormalizedEmail == normalizedEmail, cancellationToken);
+        var now = UtcNow;
+
+        if (user is null)
+            throw InvalidCredentials();
+
+        if (user.IsLockedOut(now))
+            throw new AuthenticationFailedException("account_locked", "Too many failed attempts. Try again later.");
+
+        if (!_passwordHasher.Verify(request.Password, user.PasswordHash))
+        {
+            var security = await _settingService.LoadAsync<SecuritySettings>(cancellationToken);
+            user.FailedLoginAttempts++;
+
+            if (user.FailedLoginAttempts >= security.MaxFailedLoginAttempts)
+            {
+                user.LockoutEndUtc = now.AddMinutes(security.LockoutMinutes);
+                user.FailedLoginAttempts = 0;
+                _logger.LogWarning("User {UserId} locked out until {LockoutEnd}", user.Id, user.LockoutEndUtc);
+            }
+
+            await _users.UpdateAsync(user, cancellationToken);
+            throw InvalidCredentials();
+        }
+
+        if (!user.IsActive)
+            throw new AuthenticationFailedException("account_disabled", "This account has been disabled.");
+
+        user.FailedLoginAttempts = 0;
+        user.LockoutEndUtc = null;
+        user.LastLoginUtc = now;
+
+        return user;
+    }
+
+    private async Task<AuthResponse> IssueTokensAsync(
+        User user,
+        string? familyId,
+        SecuritySettings security,
+        CancellationToken cancellationToken,
+        RefreshToken? previous = null)
+    {
+        var now = UtcNow;
+        var accessToken = _tokenService.CreateAccessToken(user);
+        var refreshTokenValue = _tokenService.CreateRefreshToken();
+
+        var refreshToken = new RefreshToken
+        {
+            TokenHash = _tokenService.HashRefreshToken(refreshTokenValue),
+            FamilyId = familyId ?? Guid.NewGuid().ToString("N"),
+            CreatedOnUtc = now,
+            ExpiresOnUtc = now.AddDays(security.RefreshTokenLifetimeDays),
+            CreatedByIp = _currentUser.IpAddress
+        };
+
+        if (previous is not null)
+            previous.ReplacedByTokenHash = refreshToken.TokenHash;
+
+        user.RefreshTokens.Add(refreshToken);
+        PruneRefreshTokens(user, now);
+
+        await _users.UpdateAsync(user, cancellationToken);
+
+        return new AuthResponse
+        {
+            AccessToken = accessToken.Token,
+            AccessTokenExpiresAtUtc = accessToken.ExpiresAtUtc,
+            RefreshToken = refreshTokenValue,
+            RefreshTokenExpiresAtUtc = refreshToken.ExpiresOnUtc,
+            User = user.ToDto()
+        };
+    }
+
+    /// <summary>
+    /// Keeps the user document small: expired tokens are dropped and only the most recent ones are kept.
+    /// Revoked tokens that are still within their lifetime stay so reuse can be detected.
+    /// </summary>
+    private static void PruneRefreshTokens(User user, DateTime now)
+    {
+        user.RefreshTokens = user.RefreshTokens
+            .Where(t => t.ExpiresOnUtc > now)
+            .OrderByDescending(t => t.CreatedOnUtc)
+            .Take(MaxStoredRefreshTokens)
+            .ToList();
+    }
+
+    private static AuthenticationFailedException InvalidCredentials() =>
+        new("invalid_credentials", "Email or password is incorrect.");
+}
