@@ -18,7 +18,8 @@ public sealed class CatalogCacheInvalidationHandler :
     INotificationHandler<EntityUpdated<Category>>,
     INotificationHandler<EntityDeleted<Category>>,
     INotificationHandler<OrderPlacedEvent>,
-    INotificationHandler<OrderStatusChangedEvent>
+    INotificationHandler<OrderStatusChangedEvent>,
+    INotificationHandler<ProductStockReleasedEvent>
 {
     private readonly ICacheBase _cache;
 
@@ -55,9 +56,15 @@ public sealed class CatalogCacheInvalidationHandler :
     public Task Handle(OrderStatusChangedEvent notification, CancellationToken cancellationToken) =>
         notification.Order.Status == OrderStatus.Cancelled ? RemoveProductsAsync(notification.Order) : Task.CompletedTask;
 
-    private async Task RemoveProductsAsync(Order order)
+    public Task Handle(ProductStockReleasedEvent notification, CancellationToken cancellationToken) =>
+        RemoveProductsAsync(notification.ProductIds);
+
+    private Task RemoveProductsAsync(Order order) =>
+        RemoveProductsAsync(order.Items.Select(i => i.ProductId).Distinct());
+
+    private async Task RemoveProductsAsync(IEnumerable<string> productIds)
     {
-        foreach (var productId in order.Items.Select(i => i.ProductId).Distinct())
+        foreach (var productId in productIds)
             await _cache.RemoveAsync(CacheKeys.ForProduct(productId));
     }
 }

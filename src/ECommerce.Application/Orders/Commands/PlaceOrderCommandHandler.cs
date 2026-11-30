@@ -24,6 +24,11 @@ namespace ECommerce.Application.Orders.Commands;
 /// Stock is reserved with one guarded increment per line (<c>stock &gt;= qty</c>), so two customers can
 /// never buy the last unit twice. The decrements, the order insert and the cart reset run in one
 /// transaction; on a standalone server without transactions the decrements are rolled back by hand.
+/// <para>
+/// Requests that share an Idempotency-Key can arrive at the same time. Only one can insert the order
+/// (unique index on user + key); every other one ends up returning that order as a replay, whether it
+/// loses on the index, finds the cart already emptied or the stock already taken by the winner.
+/// </para>
 /// </remarks>
 public sealed class PlaceOrderCommandHandler : IRequestHandler<PlaceOrderCommand, PlaceOrderResult>
 {
@@ -74,7 +79,11 @@ public sealed class PlaceOrderCommandHandler : IRequestHandler<PlaceOrderCommand
 
         var cart = await _carts.FirstOrDefaultAsync(c => c.UserId == command.UserId, cancellationToken);
         if (cart is null || cart.Items.Count == 0)
-            throw new DomainException("cart_empty", "Your cart is empty.");
+        {
+            // A parallel request with the same key may have just placed the order and emptied the cart.
+            return await FindReplayAsync(command, fingerprint, cancellationToken)
+                ?? throw new DomainException("cart_empty", "Your cart is empty.");
+        }
 
         var orderSettings = await _settingService.LoadAsync<OrderSettings>(cancellationToken);
         var storeSettings = await _settingService.LoadAsync<StoreSettings>(cancellationToken);
@@ -105,12 +114,14 @@ public sealed class PlaceOrderCommandHandler : IRequestHandler<PlaceOrderCommand
                 $"The minimum order total is {orderSettings.MinimumOrderTotal:0.00} {order.Currency}.");
 
         var reserved = new List<OrderItem>();
+        var orderSaved = false;
         try
         {
             await _unitOfWork.ExecuteAsync(async ct =>
             {
                 // The transaction body can be retried on transient errors, so start from a clean slate each time.
                 reserved.Clear();
+                orderSaved = false;
 
                 foreach (var item in order.Items)
                 {
@@ -133,10 +144,11 @@ public sealed class PlaceOrderCommandHandler : IRequestHandler<PlaceOrderCommand
                 }
 
                 await _orders.InsertAsync(order, ct);
+                orderSaved = true;
 
                 cart.Items.Clear();
                 cart.UpdatedOnUtc = now;
-                await _carts.UpdateAsync(cart, ct);
+                await ClearCartAsync(cart, ct);
 
                 return order;
             }, cancellationToken);
@@ -144,13 +156,24 @@ public sealed class PlaceOrderCommandHandler : IRequestHandler<PlaceOrderCommand
         catch (DuplicateKeyException)
         {
             // A concurrent request with the same idempotency key won the race.
-            await ReleaseIfNeededAsync(reserved);
+            await ReleaseIfNeededAsync(reserved, orderSaved);
             return await FindReplayAsync(command, fingerprint, cancellationToken) ?? throw new ConflictException(
                 "duplicate_order", "The order could not be created because of a conflicting request.");
         }
+        catch (DomainException)
+        {
+            await ReleaseIfNeededAsync(reserved, orderSaved);
+
+            // The winner of a same-key race may have taken the last units; answer with its order.
+            var replayAfterFailure = await FindReplayAsync(command, fingerprint, cancellationToken);
+            if (replayAfterFailure is not null)
+                return replayAfterFailure;
+
+            throw;
+        }
         catch
         {
-            await ReleaseIfNeededAsync(reserved);
+            await ReleaseIfNeededAsync(reserved, orderSaved);
             throw;
         }
 
@@ -206,9 +229,33 @@ public sealed class PlaceOrderCommandHandler : IRequestHandler<PlaceOrderCommand
         return items;
     }
 
-    private async Task ReleaseIfNeededAsync(List<OrderItem> reserved)
+    /// <summary>
+    /// Without a transaction the order is the commit point: once it is stored, emptying the cart is
+    /// best effort and a failure there must not undo the order.
+    /// </summary>
+    private async Task ClearCartAsync(Cart cart, CancellationToken cancellationToken)
     {
-        if (_unitOfWork.SupportsTransactions || reserved.Count == 0)
+        if (_unitOfWork.SupportsTransactions)
+        {
+            await _carts.UpdateAsync(cart, cancellationToken);
+            return;
+        }
+
+        try
+        {
+            await _carts.UpdateAsync(cart, cancellationToken);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogError(ex, "Order placed but the cart of user {UserId} could not be emptied", cart.UserId);
+        }
+    }
+
+    private async Task ReleaseIfNeededAsync(List<OrderItem> reserved, bool orderSaved)
+    {
+        // With a transaction the database rolls the reservations back; once the order is stored the
+        // reservations belong to it.
+        if (_unitOfWork.SupportsTransactions || orderSaved || reserved.Count == 0)
             return;
 
         foreach (var item in reserved)
@@ -218,6 +265,7 @@ public sealed class PlaceOrderCommandHandler : IRequestHandler<PlaceOrderCommand
         }
 
         _logger.LogWarning("Released stock for {Count} line(s) after a failed order attempt", reserved.Count);
+        await _mediator.Publish(new ProductStockReleasedEvent(reserved.Select(i => i.ProductId).Distinct().ToList()), CancellationToken.None);
         reserved.Clear();
     }
 

@@ -40,7 +40,7 @@ public class InMemoryRepository<T> : IRepository<T> where T : BaseEntity
             return Task.FromResult(_documents.TryGetValue(id, out var json) ? Deserialize(json) : null);
     }
 
-    public Task<T?> FirstOrDefaultAsync(Expression<Func<T, bool>> filter, CancellationToken cancellationToken = default) =>
+    public virtual Task<T?> FirstOrDefaultAsync(Expression<Func<T, bool>> filter, CancellationToken cancellationToken = default) =>
         Task.FromResult(Documents.FirstOrDefault(filter.Compile()));
 
     public Task<List<T>> FindAsync(Expression<Func<T, bool>> filter, CancellationToken cancellationToken = default) =>
@@ -87,7 +87,7 @@ public class InMemoryRepository<T> : IRepository<T> where T : BaseEntity
 
     public Task UpdateAsync(T entity, CancellationToken cancellationToken = default) => UpdateAsync(entity, _ => true, cancellationToken);
 
-    public Task<bool> UpdateAsync(T entity, Expression<Func<T, bool>> expectedState, CancellationToken cancellationToken = default)
+    public virtual Task<bool> UpdateAsync(T entity, Expression<Func<T, bool>> expectedState, CancellationToken cancellationToken = default)
     {
         lock (_sync)
         {
