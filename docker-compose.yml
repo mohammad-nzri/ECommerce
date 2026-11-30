@@ -1,0 +1,44 @@
+name: ecommerce
+
+services:
+  mongo:
+    image: mongo:7.0
+    command: ["--replSet", "rs0", "--bind_ip_all", "--port", "27017"]
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongo-data:/data/db
+    healthcheck:
+      # Initiates the single-node replica set on first start; transactions need a replica set.
+      test: >
+        mongosh --quiet --eval "try { rs.status().ok } catch (e) { rs.initiate({ _id: 'rs0', members: [{ _id: 0, host: 'mongo:27017' }] }).ok }"
+      interval: 5s
+      timeout: 10s
+      start_period: 10s
+      retries: 20
+
+  api:
+    build: .
+    depends_on:
+      mongo:
+        condition: service_healthy
+    ports:
+      - "8080:8080"
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      Mongo__ConnectionString: mongodb://mongo:27017/?replicaSet=rs0
+      Mongo__Database: ecommerce
+      Jwt__SigningKey: ${JWT_SIGNING_KEY:-change-this-signing-key-before-going-live-0123456789}
+      Seed__SampleData: "true"
+      Seed__AdminEmail: ${ADMIN_EMAIL:-admin@shop.local}
+      Seed__AdminPassword: ${ADMIN_PASSWORD:-Admin123!}
+      Seed__CustomerEmail: customer@shop.local
+      Seed__CustomerPassword: Customer123!
+      Swagger__Enabled: "true"
+    volumes:
+      - api-logs:/app/logs
+    restart: unless-stopped
+
+volumes:
+  mongo-data:
+  api-logs:
