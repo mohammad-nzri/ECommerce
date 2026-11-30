@@ -1,0 +1,9 @@
+@{
+    ViewData["Title"] = "Error";
+}
+<div class="text-center py-5">
+    <i class="bi bi-exclamation-octagon display-4 text-danger"></i>
+    <h1 class="h4 mt-3">Something went wrong</h1>
+    <p class="text-body-secondary">The error has been logged. Request id: <code>@(System.Diagnostics.Activity.Current?.Id ?? Context.TraceIdentifier)</code></p>
+    <a asp-area="Admin" asp-controller="Home" asp-action="Index" class="btn btn-primary">Back to dashboard</a>
+</div>

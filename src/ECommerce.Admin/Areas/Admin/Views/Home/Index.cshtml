@@ -1,0 +1,84 @@
+@model ECommerce.Application.Services.DashboardSummary
+@{
+    ViewData["Title"] = "Dashboard";
+}
+<div class="admin-page-header">
+    <h1 class="h4 mb-0">Dashboard</h1>
+</div>
+
+<div class="row g-3 mb-4">
+    <div class="col-sm-6 col-xl-3">
+        <div class="card stat-card"><div class="card-body">
+            <div class="stat-label">Revenue, last 30 days</div>
+            <div class="stat-value">@Model.RevenueLast30Days.ToString("N2") <small>@Model.Currency</small></div>
+        </div></div>
+    </div>
+    <div class="col-sm-6 col-xl-3">
+        <div class="card stat-card"><div class="card-body">
+            <div class="stat-label">Orders awaiting payment</div>
+            <div class="stat-value">@Model.OrdersByStatus.GetValueOrDefault(OrderStatus.Pending)</div>
+        </div></div>
+    </div>
+    <div class="col-sm-6 col-xl-3">
+        <div class="card stat-card"><div class="card-body">
+            <div class="stat-label">Ready to ship</div>
+            <div class="stat-value">@Model.OrdersByStatus.GetValueOrDefault(OrderStatus.Paid)</div>
+        </div></div>
+    </div>
+    <div class="col-sm-6 col-xl-3">
+        <div class="card stat-card"><div class="card-body">
+            <div class="stat-label">Catalog</div>
+            <div class="stat-value">@Model.ProductCount <small>products</small></div>
+            <div class="small text-body-secondary">@Model.CategoryCount categories · @Model.CustomerCount customers</div>
+        </div></div>
+    </div>
+</div>
+
+<div class="row g-3">
+    <div class="col-xl-7">
+        <div class="card h-100">
+            <div class="card-header d-flex justify-content-between align-items-center">
+                <span>Recent orders</span>
+                <a asp-controller="Order" asp-action="List" class="small">View all</a>
+            </div>
+            <div class="table-responsive">
+                <table class="table table-hover align-middle mb-0">
+                    <thead><tr><th>Order</th><th>Customer</th><th>Status</th><th class="text-end">Total</th></tr></thead>
+                    <tbody>
+                    @foreach (var order in Model.RecentOrders)
+                    {
+                        <tr>
+                            <td><a asp-controller="Order" asp-action="Details" asp-route-id="@order.Id">@order.OrderNumber</a></td>
+                            <td>@order.CustomerEmail</td>
+                            <td><partial name="_StatusBadge" model="order.Status" /></td>
+                            <td class="text-end">@order.Total.ToString("N2") @order.Currency</td>
+                        </tr>
+                    }
+                    @if (Model.RecentOrders.Count == 0)
+                    {
+                        <tr><td colspan="4" class="text-center text-body-secondary py-4">No orders yet.</td></tr>
+                    }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+    <div class="col-xl-5">
+        <div class="card h-100">
+            <div class="card-header">Low stock</div>
+            <ul class="list-group list-group-flush">
+                @foreach (var product in Model.LowStockProducts)
+                {
+                    <li class="list-group-item d-flex justify-content-between align-items-center">
+                        <a asp-controller="Product" asp-action="Edit" asp-route-id="@product.Id" asp-route-tab="inventory">@product.Name</a>
+                        <span class="badge @(product.StockQuantity == 0 ? "text-bg-danger" : "text-bg-warning")">@product.StockQuantity left</span>
+                    </li>
+                }
+                @if (Model.LowStockProducts.Count == 0)
+                {
+                    <li class="list-group-item text-body-secondary">Stock levels look healthy.</li>
+                }
+            </ul>
+        </div>
+    </div>
+</div>

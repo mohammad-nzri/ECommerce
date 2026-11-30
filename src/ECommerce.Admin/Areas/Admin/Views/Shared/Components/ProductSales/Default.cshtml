@@ -1,0 +1,36 @@
+@model ECommerce.Admin.ViewComponents.ProductSalesModel
+<div class="row g-3 mb-3">
+    <div class="col-sm-6 col-lg-4">
+        <div class="card stat-card"><div class="card-body">
+            <div class="stat-label">Units sold</div>
+            <div class="stat-value">@Model.UnitsSold</div>
+        </div></div>
+    </div>
+    <div class="col-sm-6 col-lg-4">
+        <div class="card stat-card"><div class="card-body">
+            <div class="stat-label">Revenue</div>
+            <div class="stat-value">@Model.Revenue.ToString("N2") <small>@Model.Currency</small></div>
+        </div></div>
+    </div>
+</div>
+@if (Model.RecentOrders.Count == 0)
+{
+    <p class="text-body-secondary mb-0">This product has not been ordered yet.</p>
+}
+else
+{
+    <table class="table table-sm align-middle mb-0">
+        <thead><tr><th>Order</th><th>Date</th><th>Status</th><th class="text-end">Qty</th></tr></thead>
+        <tbody>
+        @foreach (var order in Model.RecentOrders)
+        {
+            <tr>
+                <td><a asp-controller="Order" asp-action="Details" asp-route-id="@order.Id">@order.OrderNumber</a></td>
+                <td>@order.CreatedOnUtc.ToString("yyyy-MM-dd")</td>
+                <td><partial name="_StatusBadge" model="order.Status" /></td>
+                <td class="text-end">@order.Items.Where(i => i.ProductId == Model.ProductId).Sum(i => i.Quantity)</td>
+            </tr>
+        }
+        </tbody>
+    </table>
+}
