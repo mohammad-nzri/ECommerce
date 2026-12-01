@@ -3,6 +3,7 @@ using ECommerce.Application.DTOs.Catalog;
 using ECommerce.Application.Services;
 using ECommerce.Domain.Exceptions;
 using ECommerce.Domain.Security;
+using ECommerce.SharedKernel.Paging;
 using ECommerce.Web.Common.Security;
 using FluentValidation;
 using Microsoft.AspNetCore.Mvc;
@@ -35,7 +36,7 @@ public sealed class ProductController : BaseAdminController
         {
             Search = search,
             CategoryId = categoryId,
-            Page = Math.Max(page, 1),
+            Page = Math.Clamp(page, 1, PagingLimits.MaxPage),
             PageSize = PageSize,
             SortBy = "name",
             SortDirection = "asc",

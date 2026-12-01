@@ -1,4 +1,5 @@
 using ECommerce.Application.DTOs.Orders;
+using ECommerce.SharedKernel.Paging;
 using FluentValidation;
 
 namespace ECommerce.Application.Validators;
@@ -48,7 +49,7 @@ public sealed class OrderListQueryValidator : AbstractValidator<OrderListQuery>
 {
     public OrderListQueryValidator()
     {
-        RuleFor(x => x.Page).GreaterThanOrEqualTo(1);
+        RuleFor(x => x.Page).InclusiveBetween(1, PagingLimits.MaxPage);
         RuleFor(x => x.PageSize).InclusiveBetween(1, 100);
         RuleFor(x => x.Status).IsInEnum().When(x => x.Status.HasValue);
     }

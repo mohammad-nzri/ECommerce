@@ -134,8 +134,11 @@ public class MongoRepository<T> : IRepository<T> where T : BaseEntity
         int pageSize,
         CancellationToken cancellationToken)
     {
-        page = Math.Max(page, 1);
+        page = Math.Clamp(page, 1, PagingLimits.MaxPage);
         pageSize = Math.Max(pageSize, 1);
+        var skip = (long)(page - 1) * pageSize;
+        if (skip > int.MaxValue)
+            return PagedResult<T>.Empty(page, pageSize);
 
         var total = await Find(filter).CountDocumentsAsync(cancellationToken);
         if (total == 0)
@@ -144,7 +147,7 @@ public class MongoRepository<T> : IRepository<T> where T : BaseEntity
         // The id is a tie-breaker so documents with equal sort keys keep a stable order across pages.
         var items = await Find(filter)
             .Sort(Builders<T>.Sort.Combine(sort, Builders<T>.Sort.Ascending(e => e.Id)))
-            .Skip((page - 1) * pageSize)
+            .Skip((int)skip)
             .Limit(pageSize)
             .ToListAsync(cancellationToken);
 

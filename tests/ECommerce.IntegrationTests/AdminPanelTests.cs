@@ -125,4 +125,16 @@ public partial class AdminPanelTests : IntegrationTestBase
         (await StockInDatabaseAsync(product.Id)).Should().Be(5);
         (await client.GetStringAsync(editUrl)).Should().Contain("cannot go below zero");
     }
+
+    [SkippableTheory]
+    [InlineData("/admin/product/list?page=2147483647")]
+    [InlineData("/admin/order/list?page=2147483647")]
+    public async Task Admin_lists_clamp_absurd_page_numbers(string url)
+    {
+        SkipWhenMongoIsUnavailable();
+        using var client = CreateBrowser();
+        await SignInAsync(client, ApiFactory.AdminEmail, ApiFactory.AdminPassword);
+
+        (await client.GetAsync(url)).StatusCode.Should().Be(HttpStatusCode.OK);
+    }
 }

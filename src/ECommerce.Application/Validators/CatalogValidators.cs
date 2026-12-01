@@ -1,4 +1,5 @@
 using ECommerce.Application.DTOs.Catalog;
+using ECommerce.SharedKernel.Paging;
 using FluentValidation;
 
 namespace ECommerce.Application.Validators;
@@ -52,7 +53,7 @@ public sealed class ProductListQueryValidator : AbstractValidator<ProductListQue
 
     public ProductListQueryValidator()
     {
-        RuleFor(x => x.Page).GreaterThanOrEqualTo(1);
+        RuleFor(x => x.Page).InclusiveBetween(1, PagingLimits.MaxPage);
         RuleFor(x => x.PageSize).InclusiveBetween(1, 1000).When(x => x.PageSize.HasValue);
         RuleFor(x => x.Search).MaximumLength(100);
         RuleFor(x => x.MinPrice).GreaterThanOrEqualTo(0).When(x => x.MinPrice.HasValue);

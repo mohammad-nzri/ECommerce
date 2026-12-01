@@ -7,6 +7,7 @@ using ECommerce.Domain.Enums;
 using ECommerce.Domain.Exceptions;
 using ECommerce.Domain.Security;
 using ECommerce.SharedKernel.Mediator;
+using ECommerce.SharedKernel.Paging;
 using ECommerce.Web.Common.Security;
 using Microsoft.AspNetCore.Mvc;
 
@@ -30,7 +31,7 @@ public sealed class OrderController : BaseAdminController
 
     public async Task<IActionResult> List(OrderStatus? status, int page = 1, CancellationToken cancellationToken = default)
     {
-        var filter = new OrderListQuery { Status = status, Page = Math.Max(page, 1), PageSize = PageSize };
+        var filter = new OrderListQuery { Status = status, Page = Math.Clamp(page, 1, PagingLimits.MaxPage), PageSize = PageSize };
         var orders = await _mediator.Send(new GetOrdersQuery(filter, _currentUser.RequireUserId(), CanManageOrders: true), cancellationToken);
 
         return View(new OrderListModel { Status = status, Page = filter.Page, Orders = orders });
