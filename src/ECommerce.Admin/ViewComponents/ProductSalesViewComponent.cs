@@ -10,22 +10,26 @@ public sealed record ProductSalesModel(int UnitsSold, decimal Revenue, string Cu
 public sealed class ProductSalesViewComponent : ViewComponent
 {
     private readonly IRepository<Order> _orders;
+    private readonly IOrderStatistics _statistics;
 
-    public ProductSalesViewComponent(IRepository<Order> orders)
+    public ProductSalesViewComponent(IRepository<Order> orders, IOrderStatistics statistics)
     {
         _orders = orders;
+        _statistics = statistics;
     }
 
     public async Task<IViewComponentResult> InvokeAsync(string productId)
     {
-        var orders = await _orders.FindAsync(o => o.Items.Any(i => i.ProductId == productId) && o.Status != OrderStatus.Cancelled);
-        var lines = orders.SelectMany(o => o.Items.Where(i => i.ProductId == productId)).ToList();
+        var sales = await _statistics.ProductSalesAsync(productId);
+        var recent = await _orders.GetPagedAsync(
+            o => o.Items.Any(i => i.ProductId == productId) && o.Status != OrderStatus.Cancelled,
+            o => o.CreatedOnUtc, descending: true, 1, 10);
 
         var model = new ProductSalesModel(
-            lines.Sum(l => l.Quantity),
-            lines.Sum(l => l.LineTotal),
-            orders.FirstOrDefault()?.Currency ?? string.Empty,
-            orders.OrderByDescending(o => o.CreatedOnUtc).Take(10).ToList(),
+            (int)sales.UnitsSold,
+            sales.Revenue,
+            recent.Items.FirstOrDefault()?.Currency ?? string.Empty,
+            recent.Items,
             productId);
 
         return View(model);

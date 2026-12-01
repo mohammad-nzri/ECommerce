@@ -15,6 +15,7 @@ public sealed class DashboardService : IDashboardService
     private readonly IRepository<Category> _categories;
     private readonly IRepository<User> _users;
     private readonly IRepository<Order> _orders;
+    private readonly IOrderStatistics _statistics;
     private readonly ISettingService _settingService;
     private readonly TimeProvider _clock;
 
@@ -23,6 +24,7 @@ public sealed class DashboardService : IDashboardService
         IRepository<Category> categories,
         IRepository<User> users,
         IRepository<Order> orders,
+        IOrderStatistics statistics,
         ISettingService settingService,
         TimeProvider clock)
     {
@@ -30,6 +32,7 @@ public sealed class DashboardService : IDashboardService
         _categories = categories;
         _users = users;
         _orders = orders;
+        _statistics = statistics;
         _settingService = settingService;
         _clock = clock;
     }
@@ -43,10 +46,9 @@ public sealed class DashboardService : IDashboardService
         foreach (var status in Enum.GetValues<OrderStatus>())
             byStatus[status] = await _orders.CountAsync(o => o.Status == status, cancellationToken);
 
-        var recentPaid = await _orders.FindAsync(
-            o => o.CreatedOnUtc >= since && RevenueStatuses.Contains(o.Status), cancellationToken);
-
-        var lowStock = await _products.FindAsync(p => p.StockQuantity <= p.LowStockThreshold, cancellationToken);
+        var revenue = await _statistics.RevenueAsync(since, RevenueStatuses, cancellationToken);
+        var lowStock = await _products.GetPagedAsync(
+            p => p.StockQuantity <= p.LowStockThreshold, p => p.StockQuantity, descending: false, 1, 10, cancellationToken);
         var recent = await _orders.GetPagedAsync(_ => true, o => o.CreatedOnUtc, descending: true, 1, 8, cancellationToken);
 
         return new DashboardSummary
@@ -55,9 +57,9 @@ public sealed class DashboardService : IDashboardService
             CategoryCount = await _categories.CountAsync(cancellationToken: cancellationToken),
             CustomerCount = await _users.CountAsync(u => u.Role == UserRole.Customer, cancellationToken),
             OrdersByStatus = byStatus,
-            RevenueLast30Days = recentPaid.Sum(o => o.Total),
+            RevenueLast30Days = revenue,
             Currency = store.Currency,
-            LowStockProducts = lowStock.OrderBy(p => p.StockQuantity).Take(10).Select(p => p.ToSummaryDto(null)).ToList(),
+            LowStockProducts = lowStock.Items.Select(p => p.ToSummaryDto(null)).ToList(),
             RecentOrders = recent.Items.Select(o => o.ToSummaryDto()).ToList()
         };
     }

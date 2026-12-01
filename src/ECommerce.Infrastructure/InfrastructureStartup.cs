@@ -45,6 +45,7 @@ public sealed class InfrastructureStartup : IStartupApplication
         services.AddScoped<IProductRepository, MongoProductRepository>();
         services.AddScoped<IUserRepository, MongoUserRepository>();
         services.AddScoped<IRefreshTokenRepository, MongoRefreshTokenRepository>();
+        services.AddScoped<IOrderStatistics, MongoOrderStatistics>();
 
         services.AddSingleton<ICacheBase, MemoryCacheBase>();
 
