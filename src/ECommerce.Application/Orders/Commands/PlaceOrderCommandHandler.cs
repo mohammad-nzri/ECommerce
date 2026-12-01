@@ -109,6 +109,9 @@ public sealed class PlaceOrderCommandHandler : IRequestHandler<PlaceOrderCommand
         order.ShippingFee = ShippingCalculator.Calculate(order.Subtotal, orderSettings);
         order.RecalculateTotals();
 
+        if (order.Items.Count == 0 || order.Total <= 0)
+            throw new DomainException("invalid_order_total", "An order must have a total greater than zero.");
+
         if (orderSettings.MinimumOrderTotal > 0 && order.Subtotal < orderSettings.MinimumOrderTotal)
             throw new DomainException("minimum_order_total",
                 $"The minimum order total is {orderSettings.MinimumOrderTotal:0.00} {order.Currency}.");
@@ -212,7 +215,11 @@ public sealed class PlaceOrderCommandHandler : IRequestHandler<PlaceOrderCommand
                 throw new DomainException("product_unavailable",
                     $"Product '{cartItem.ProductId}' is no longer available. Remove it from your cart to continue.");
 
-            if (cartItem.Quantity > settings.MaxQuantityPerItem)
+            if (cartItem.Quantity < 1)
+                throw new DomainException("invalid_quantity",
+                    $"The quantity of '{product.Name}' in your cart is invalid. Update the cart to continue.");
+
+            if (cartItem.Quantity > Math.Min(settings.MaxQuantityPerItem, CartItem.MaxQuantity))
                 throw new DomainException("quantity_limit_exceeded",
                     $"You can order at most {settings.MaxQuantityPerItem} unit(s) of '{product.Name}'.");
 

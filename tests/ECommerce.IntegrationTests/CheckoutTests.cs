@@ -91,4 +91,27 @@ public class CheckoutTests : IntegrationTestBase
         var response = await strangerClient.GetAsync($"/api/orders/{order.Id}");
         response.StatusCode.Should().BeOneOf(HttpStatusCode.NotFound, HttpStatusCode.Forbidden);
     }
+
+    [SkippableFact]
+    public async Task Cart_quantities_cannot_overflow_into_negative_orders()
+    {
+        SkipWhenMongoIsUnavailable();
+        var product = await CreateProductAsync(stock: 10, price: 10m);
+        var customer = await RegisterAsync();
+        using var client = CreateClient(customer.AccessToken);
+
+        (await AddToCartAsync(client, product.Id, 1)).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await AddToCartAsync(client, product.Id, int.MaxValue)).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await AddToCartAsync(client, product.Id, -1)).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await client.PutAsJsonAsync($"/api/cart/items/{product.Id}", new { quantity = int.MinValue }))
+            .StatusCode.Should().Be(HttpStatusCode.BadRequest);
+
+        var cart = await client.GetStringAsync("/api/cart");
+        cart.Should().Contain("\"totalQuantity\":1");
+
+        var order = await PlaceOrderAsync(client, Guid.NewGuid().ToString());
+        order.StatusCode.Should().Be(HttpStatusCode.Created);
+        (await ReadAsync<OrderResult>(order)).Total.Should().BePositive();
+        (await StockInDatabaseAsync(product.Id)).Should().Be(9);
+    }
 }

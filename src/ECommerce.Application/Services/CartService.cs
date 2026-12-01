@@ -50,14 +50,15 @@ public sealed class CartService : ICartService
         var product = await GetPurchasableProductAsync(request.ProductId, cancellationToken);
         var cart = await LoadCartAsync(cancellationToken);
         var item = cart.FindItem(product.Id);
-        var newQuantity = (item?.Quantity ?? 0) + request.Quantity;
+        // long arithmetic so a corrupted stored line can never wrap around.
+        var newQuantity = (long)(item?.Quantity ?? 0) + request.Quantity;
 
         await EnsureQuantityAllowedAsync(product, newQuantity, cancellationToken);
 
         if (item is null)
-            cart.Items.Add(new CartItem { ProductId = product.Id, Quantity = newQuantity, AddedOnUtc = _clock.GetUtcNow().UtcDateTime });
+            cart.Items.Add(new CartItem { ProductId = product.Id, Quantity = (int)newQuantity, AddedOnUtc = _clock.GetUtcNow().UtcDateTime });
         else
-            item.Quantity = newQuantity;
+            item.Quantity = (int)newQuantity;
 
         await SaveCartAsync(cart, cancellationToken);
         return await BuildCartAsync(cart, cancellationToken);
@@ -131,16 +132,19 @@ public sealed class CartService : ICartService
         return product;
     }
 
-    private async Task EnsureQuantityAllowedAsync(Product product, int quantity, CancellationToken cancellationToken)
+    private async Task EnsureQuantityAllowedAsync(Product product, long quantity, CancellationToken cancellationToken)
     {
         var orderSettings = await _settingService.LoadAsync<OrderSettings>(cancellationToken);
 
-        if (quantity > orderSettings.MaxQuantityPerItem)
+        if (quantity < 1)
+            throw new DomainException("invalid_quantity", "Quantity must be at least 1.");
+
+        if (quantity > Math.Min(orderSettings.MaxQuantityPerItem, CartItem.MaxQuantity))
             throw new DomainException("quantity_limit_exceeded",
                 $"You can order at most {orderSettings.MaxQuantityPerItem} unit(s) of a single product.");
 
         if (quantity > product.StockQuantity)
-            throw new InsufficientStockException(product.Id, product.Name, quantity, product.StockQuantity);
+            throw new InsufficientStockException(product.Id, product.Name, (int)quantity, product.StockQuantity);
     }
 
     private async Task<CartDto> BuildCartAsync(Cart cart, CancellationToken cancellationToken)

@@ -75,4 +75,30 @@ public class CartServiceTests
 
         await act.Should().ThrowAsync<NotFoundException>();
     }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    [InlineData(1001)]
+    [InlineData(int.MaxValue)]
+    [InlineData(int.MinValue)]
+    public async Task Rejects_quantities_outside_the_allowed_range(int quantity)
+    {
+        var act = () => CreateService().AddItemAsync(new AddCartItemRequest { ProductId = "p2", Quantity = quantity });
+
+        await act.Should().ThrowAsync<FluentValidation.ValidationException>();
+        _carts.Documents.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Adding_to_an_existing_line_cannot_overflow()
+    {
+        var service = CreateService();
+        await service.AddItemAsync(new AddCartItemRequest { ProductId = "p2", Quantity = 1 });
+
+        var act = () => service.AddItemAsync(new AddCartItemRequest { ProductId = "p2", Quantity = int.MaxValue });
+
+        await act.Should().ThrowAsync<Exception>();
+        _carts.Documents.Single().Items.Single().Quantity.Should().Be(1);
+    }
 }

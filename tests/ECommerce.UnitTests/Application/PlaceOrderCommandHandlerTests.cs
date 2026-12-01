@@ -165,4 +165,33 @@ public class PlaceOrderCommandHandlerTests
 
         (await act.Should().ThrowAsync<DomainException>()).Which.Code.Should().Be("product_unavailable");
     }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-5)]
+    [InlineData(int.MinValue)]
+    public async Task Stored_cart_lines_with_invalid_quantities_are_rejected(int quantity)
+    {
+        GivenProduct("p1", 10m, 10);
+        GivenCart(("p1", quantity));
+
+        var act = () => CreateHandler().Handle(Command(), CancellationToken.None);
+
+        (await act.Should().ThrowAsync<DomainException>()).Which.Code.Should().Be("invalid_quantity");
+        (await _products.GetByIdAsync("p1"))!.StockQuantity.Should().Be(10);
+        _orders.Documents.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Orders_with_a_zero_total_are_rejected()
+    {
+        _settings.Get<OrderSettings>().ShippingFlatRate = 0m;
+        _products.Seed(new Product { Id = "free", Name = "Sample", Sku = "FREE", Price = 0m, StockQuantity = 5 });
+        GivenCart(("free", 1));
+
+        var act = () => CreateHandler().Handle(Command(), CancellationToken.None);
+
+        (await act.Should().ThrowAsync<DomainException>()).Which.Code.Should().Be("invalid_order_total");
+        (await _products.GetByIdAsync("free"))!.StockQuantity.Should().Be(5);
+    }
 }

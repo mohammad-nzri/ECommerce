@@ -31,7 +31,7 @@ public sealed class OrderSettingsValidator : AbstractValidator<OrderSettings>
     public OrderSettingsValidator()
     {
         RuleFor(x => x.MinimumOrderTotal).GreaterThanOrEqualTo(0);
-        RuleFor(x => x.MaxQuantityPerItem).InclusiveBetween(1, 1000);
+        RuleFor(x => x.MaxQuantityPerItem).InclusiveBetween(1, ECommerce.Domain.Entities.CartItem.MaxQuantity);
         RuleFor(x => x.ShippingFlatRate).GreaterThanOrEqualTo(0);
         RuleFor(x => x.FreeShippingThreshold).GreaterThanOrEqualTo(0);
         RuleFor(x => x.CustomerCancellationWindowHours).InclusiveBetween(0, 24 * 30);
