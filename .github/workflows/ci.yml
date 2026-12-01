@@ -46,6 +46,9 @@ jobs:
       - name: Build
         run: dotnet build ECommerce.sln -c Release --no-restore -warnaserror
 
+      - name: Check formatting
+        run: dotnet format ECommerce.sln --verify-no-changes --no-restore
+
       - name: Unit tests
         run: dotnet test tests/ECommerce.UnitTests -c Release --no-build --logger trx --collect:"XPlat Code Coverage"
 
