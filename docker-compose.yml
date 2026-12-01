@@ -4,8 +4,10 @@ services:
   mongo:
     image: mongo:7.0
     command: ["--replSet", "rs0", "--bind_ip_all", "--port", "27017"]
+    # MongoDB runs without authentication here. The port is only reachable from this machine;
+    # remove the mapping entirely if you do not need to connect with a local tool.
     ports:
-      - "27017:27017"
+      - "127.0.0.1:27017:27017"
     volumes:
       - mongo-data:/data/db
     healthcheck:
@@ -28,13 +30,14 @@ services:
       ASPNETCORE_ENVIRONMENT: Production
       Mongo__ConnectionString: mongodb://mongo:27017/?replicaSet=rs0
       Mongo__Database: ecommerce
-      Jwt__SigningKey: ${JWT_SIGNING_KEY:-change-this-signing-key-before-going-live-0123456789}
-      Seed__SampleData: "true"
+      # Required values come from .env (copy .env.example). Compose refuses to start without them.
+      Jwt__SigningKey: ${JWT_SIGNING_KEY:?Set JWT_SIGNING_KEY in .env (at least 32 random characters, see .env.example)}
+      Seed__SampleData: ${SEED_SAMPLE_DATA:-true}
       Seed__AdminEmail: ${ADMIN_EMAIL:-admin@shop.local}
-      Seed__AdminPassword: ${ADMIN_PASSWORD:-Admin123!}
-      Seed__CustomerEmail: customer@shop.local
-      Seed__CustomerPassword: Customer123!
-      Swagger__Enabled: "true"
+      Seed__AdminPassword: ${ADMIN_PASSWORD:?Set ADMIN_PASSWORD in .env}
+      Seed__CustomerEmail: ${CUSTOMER_EMAIL:-customer@shop.local}
+      Seed__CustomerPassword: ${CUSTOMER_PASSWORD:?Set CUSTOMER_PASSWORD in .env}
+      Swagger__Enabled: ${SWAGGER_ENABLED:-false}
     volumes:
       - api-logs:/app/logs
     restart: unless-stopped

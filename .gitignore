@@ -20,9 +20,33 @@ coverage/
 logs/
 *.log
 
-## Secrets
+## Secrets and local data
 appsettings.*.local.json
+secrets.json
 .env
+.env.*
+!.env.example
+*.pfx
+*.p12
+*.key
+*.pem
+*.snk
+
+## Local databases, dumps and uploads
+*.db
+*.sqlite
+*.sqlite3
+*.bak
+*.bson
+*.dump
+data/
+uploads/
+mongo-data/
+
+## Packages and tools
+nupkg/
+*.nupkg
+node_modules/
 
 ## OS
 .DS_Store

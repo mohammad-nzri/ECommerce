@@ -11,6 +11,7 @@ using ECommerce.SharedKernel.Modules;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
 
 namespace ECommerce.Infrastructure;
 
@@ -27,6 +28,13 @@ public sealed class InfrastructureStartup : IStartupApplication
         services.Configure<SeedOptions>(configuration.GetSection(SeedOptions.SectionName));
         services.AddOptions<JwtOptions>()
             .Bind(configuration.GetSection(JwtOptions.SectionName))
+            .PostConfigure<IHostEnvironment>((options, environment) =>
+            {
+                // Local development works out of the box without a key in the repository. The key
+                // lives only for the lifetime of the process, so tokens stop working after a restart.
+                if (environment.IsDevelopment() && string.IsNullOrEmpty(options.SigningKey))
+                    options.SigningKey = JwtOptions.EphemeralDevelopmentKey;
+            })
             .Validate(o => o.SigningKey.Length >= 32, "Jwt:SigningKey must be at least 32 characters long.")
             .ValidateOnStart();
 
