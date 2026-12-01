@@ -47,7 +47,13 @@ public abstract class IntegrationTestBase : IAsyncLifetime
             await _factory.DisposeAsync();
     }
 
-    protected void SkipWhenMongoIsUnavailable() => Skip.IfNot(_mongo.IsAvailable, _mongo.SkipReason);
+    protected void SkipWhenMongoIsUnavailable()
+    {
+        if (!_mongo.IsAvailable && MongoFixture.IsRequired)
+            throw new InvalidOperationException($"MongoDB is required for this run ({MongoFixture.RequireVariable} or CI is set). {_mongo.SkipReason}");
+
+        Skip.IfNot(_mongo.IsAvailable, _mongo.SkipReason);
+    }
 
     protected HttpClient CreateClient(string? accessToken = null)
     {

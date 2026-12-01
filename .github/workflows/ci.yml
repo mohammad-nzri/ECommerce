@@ -9,19 +9,32 @@ jobs:
   build-and-test:
     runs-on: ubuntu-latest
 
-    services:
-      mongo:
-        image: mongo:7.0
-        ports:
-          - 27017:27017
-
     env:
       DOTNET_NOLOGO: true
       DOTNET_CLI_TELEMETRY_OPTOUT: true
       ECOMMERCE_TEST_MONGO: mongodb://localhost:27017/?directConnection=true
+      # Integration tests fail instead of skipping when MongoDB or transactions are missing.
+      ECOMMERCE_REQUIRE_MONGO: "1"
 
     steps:
       - uses: actions/checkout@v4
+
+      # Service containers cannot pass --replSet, so MongoDB is started by hand as a
+      # single-node replica set. Transactions (and the checkout tests that use them) need it.
+      - name: Start MongoDB replica set
+        run: |
+          docker run -d --name mongo -p 27017:27017 mongo:7.0 --replSet rs0 --bind_ip_all
+          for i in $(seq 1 30); do
+            docker exec mongo mongosh --quiet --eval "db.adminCommand('ping').ok" && break
+            sleep 2
+          done
+          docker exec mongo mongosh --quiet --eval "rs.initiate({_id: 'rs0', members: [{_id: 0, host: 'localhost:27017'}]})"
+          for i in $(seq 1 30); do
+            [ "$(docker exec mongo mongosh --quiet --eval 'db.hello().isWritablePrimary')" = "true" ] && exit 0
+            sleep 2
+          done
+          echo "MongoDB replica set did not become primary" >&2
+          exit 1
 
       - uses: actions/setup-dotnet@v4
         with:

@@ -9,7 +9,9 @@ namespace ECommerce.IntegrationTests.Infrastructure;
 /// </summary>
 /// <remarks>
 /// Order of preference: the <c>ECOMMERCE_TEST_MONGO</c> environment variable, then a throwaway
-/// replica-set container through Testcontainers. When neither is available the tests are skipped.
+/// replica-set container through Testcontainers. When neither is available the tests are skipped,
+/// unless <c>ECOMMERCE_REQUIRE_MONGO=1</c> or <c>CI=true</c> is set: then they fail, so a CI run can
+/// never go green without having exercised the database.
 /// <para>
 /// Every database created during a run starts with <see cref="RunPrefix"/>. Each factory drops its own
 /// database when it is disposed; whatever is left (for example after a crashed test) is dropped when
@@ -19,6 +21,7 @@ namespace ECommerce.IntegrationTests.Infrastructure;
 public sealed class MongoFixture : IAsyncLifetime
 {
     public const string ConnectionStringVariable = "ECOMMERCE_TEST_MONGO";
+    public const string RequireVariable = "ECOMMERCE_REQUIRE_MONGO";
 
     private MongoDbContainer? _container;
 
@@ -27,6 +30,16 @@ public sealed class MongoFixture : IAsyncLifetime
     public string? SkipReason { get; private set; }
 
     public bool IsAvailable => ConnectionString is not null;
+
+    /// <summary>
+    /// True when missing MongoDB (or missing transaction support) must fail the run instead of
+    /// skipping tests.
+    /// </summary>
+    public static bool IsRequired =>
+        IsSet(Environment.GetEnvironmentVariable(RequireVariable)) || IsSet(Environment.GetEnvironmentVariable("CI"));
+
+    private static bool IsSet(string? value) =>
+        value is not null && (value == "1" || value.Equals("true", StringComparison.OrdinalIgnoreCase));
 
     public string RunPrefix { get; } = string.Create(CultureInfo.InvariantCulture,
         $"ecommerce_test_{DateTime.UtcNow:yyyyMMddHHmmss}_{Guid.NewGuid().ToString("N")[..6]}");

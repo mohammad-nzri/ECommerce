@@ -188,7 +188,11 @@ public sealed class ConsistencyWithTransactionsTests : ConsistencyTests
     {
         SkipWhenMongoIsUnavailable();
         var hello = await Factory.Database.RunCommandAsync<BsonDocument>(new BsonDocument("hello", 1));
-        Skip.IfNot(hello.Contains("setName"), "The test server is not a replica set, so transactions are not exercised.");
+        const string reason = "The test server is not a replica set, so transactions are not exercised.";
+        if (MongoFixture.IsRequired)
+            hello.Contains("setName").Should().BeTrue(reason);
+        else
+            Skip.IfNot(hello.Contains("setName"), reason);
     }
 }
 
