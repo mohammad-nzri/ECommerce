@@ -40,6 +40,9 @@ public sealed class ChangeOrderStatusCommandHandler : IRequestHandler<ChangeOrde
         var order = await _orders.GetByIdAsync(command.OrderId, cancellationToken)
             ?? throw new NotFoundException(nameof(Order), command.OrderId);
 
+        if (command.ExpectedStatus is { } expected && order.Status != expected)
+            throw new ConflictException("concurrent_update", "The order was changed by someone else. Reload and try again.");
+
         var previous = order.Status;
         order.ChangeStatus(command.Status, _clock.GetUtcNow().UtcDateTime, command.ChangedBy, command.Note?.Trim());
 

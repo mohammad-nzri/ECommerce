@@ -34,7 +34,7 @@ public class InMemoryRepository<T> : IRepository<T> where T : BaseEntity
             InsertAsync(entity).GetAwaiter().GetResult();
     }
 
-    public Task<T?> GetByIdAsync(string id, CancellationToken cancellationToken = default)
+    public virtual Task<T?> GetByIdAsync(string id, CancellationToken cancellationToken = default)
     {
         lock (_sync)
             return Task.FromResult(_documents.TryGetValue(id, out var json) ? Deserialize(json) : null);

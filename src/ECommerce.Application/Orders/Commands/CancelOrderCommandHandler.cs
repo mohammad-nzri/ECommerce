@@ -35,7 +35,8 @@ public sealed class CancelOrderCommandHandler : IRequestHandler<CancelOrderComma
         if (!allowed)
             throw new DomainException("cancellation_not_allowed", reason!);
 
+        // The policy was checked against this status; the change only applies if it is still the same.
         var note = string.IsNullOrWhiteSpace(command.Reason) ? "Cancelled by customer" : $"Cancelled by customer: {command.Reason.Trim()}";
-        return await _mediator.Send(new ChangeOrderStatusCommand(order.Id, OrderStatus.Cancelled, note, command.CustomerEmail), cancellationToken);
+        return await _mediator.Send(new ChangeOrderStatusCommand(order.Id, OrderStatus.Cancelled, note, command.CustomerEmail, ExpectedStatus: order.Status), cancellationToken);
     }
 }
