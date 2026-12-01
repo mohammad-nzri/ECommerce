@@ -20,13 +20,15 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
     private readonly string _connectionString;
     private readonly bool _useTransactions;
     private readonly IReadOnlyDictionary<string, string?> _overrides;
+    private readonly string _environment;
 
     public ApiFactory(string connectionString, string databaseName, bool useTransactions = true,
-        IReadOnlyDictionary<string, string?>? overrides = null)
+        IReadOnlyDictionary<string, string?>? overrides = null, string environment = "Testing")
     {
         _connectionString = connectionString;
         _useTransactions = useTransactions;
         _overrides = overrides ?? new Dictionary<string, string?>();
+        _environment = environment;
         DatabaseName = databaseName;
     }
 
@@ -41,7 +43,7 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
-        builder.UseEnvironment("Testing");
+        builder.UseEnvironment(_environment);
 
         var settings = new Dictionary<string, string?>
         {

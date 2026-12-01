@@ -19,6 +19,7 @@ public sealed class ApiStartup : IStartupPipeline
         services.AddJwtAuthentication();
         services.AddApiRateLimiting();
         services.AddSwaggerDocumentation();
+        services.AddHsts(options => options.MaxAge = TimeSpan.FromDays(365));
     }
 
     public void Configure(WebApplication app)
@@ -36,6 +37,12 @@ public sealed class ApiStartup : IStartupPipeline
             app.UseForwardedHeaders(forwarded);
         }
 
+        // HSTS only in Production: browsers remember it, so a development or test host on a real
+        // domain must not pin itself to HTTPS. UseHsts skips plain-http requests and localhost.
+        if (app.Environment.IsProduction())
+            app.UseHsts();
+
+        app.UseMiddleware<SecurityHeadersMiddleware>();
         app.UseMiddleware<CorrelationIdMiddleware>();
         app.UseSerilogRequestLogging();
         app.UseMiddleware<ExceptionHandlingMiddleware>();
