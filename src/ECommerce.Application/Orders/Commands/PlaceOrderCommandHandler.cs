@@ -32,6 +32,11 @@ namespace ECommerce.Application.Orders.Commands;
 /// </remarks>
 public sealed class PlaceOrderCommandHandler : IRequestHandler<PlaceOrderCommand, PlaceOrderResult>
 {
+    /// <summary>Name of the unique index on (userId, idempotencyKey); see the index migration.</summary>
+    public const string IdempotencyIndex = "ux_orders_user_idempotency_key";
+
+    private const int MaxOrderNumberAttempts = 3;
+
     public const int MaxIdempotencyKeyLength = 64;
 
     private readonly IRepository<Order> _orders;
@@ -118,64 +123,79 @@ public sealed class PlaceOrderCommandHandler : IRequestHandler<PlaceOrderCommand
 
         var reserved = new List<OrderItem>();
         var orderSaved = false;
-        try
+        for (var attempt = 1; ; attempt++)
         {
-            await _unitOfWork.ExecuteAsync(async ct =>
+            try
             {
-                // The transaction body can be retried on transient errors, so start from a clean slate each time.
-                reserved.Clear();
-                orderSaved = false;
-
-                foreach (var item in order.Items)
+                await _unitOfWork.ExecuteAsync(async ct =>
                 {
-                    var quantity = item.Quantity;
-                    var productId = item.ProductId;
+                    // The transaction body can be retried on transient errors, so start from a clean slate each time.
+                    reserved.Clear();
+                    orderSaved = false;
 
-                    var reservedStock = await _products.IncrementAsync(
-                        p => p.Id == productId && p.StockQuantity >= quantity,
-                        p => p.StockQuantity,
-                        -quantity,
-                        ct);
-
-                    if (!reservedStock)
+                    foreach (var item in order.Items)
                     {
-                        var current = await _products.GetByIdAsync(productId, ct);
-                        throw new InsufficientStockException(productId, item.ProductName, quantity, current?.StockQuantity ?? 0);
+                        var quantity = item.Quantity;
+                        var productId = item.ProductId;
+
+                        var reservedStock = await _products.IncrementAsync(
+                            p => p.Id == productId && p.StockQuantity >= quantity,
+                            p => p.StockQuantity,
+                            -quantity,
+                            ct);
+
+                        if (!reservedStock)
+                        {
+                            var current = await _products.GetByIdAsync(productId, ct);
+                            throw new InsufficientStockException(productId, item.ProductName, quantity, current?.StockQuantity ?? 0);
+                        }
+
+                        reserved.Add(item);
                     }
 
-                    reserved.Add(item);
-                }
+                    await _orders.InsertAsync(order, ct);
+                    orderSaved = true;
 
-                await _orders.InsertAsync(order, ct);
-                orderSaved = true;
+                    await RemoveOrderedItemsAsync(command.UserId, order.Items, ct);
 
-                await RemoveOrderedItemsAsync(command.UserId, order.Items, ct);
+                    return order;
+                }, cancellationToken);
+                break;
+            }
+            catch (DuplicateKeyException ex) when (ex.IndexName is { } index && index != IdempotencyIndex && attempt < MaxOrderNumberAttempts)
+            {
+                // Another order drew the same number. Undo this attempt and try again with a new one.
+                _logger.LogWarning("Order number {OrderNumber} was taken ({Index}); retrying with a new number", order.OrderNumber, index);
+                await ReleaseIfNeededAsync(reserved, orderSaved);
+                order.Id = string.Empty;
+                order.OrderNumber = OrderNumberGenerator.Create(orderSettings.OrderNumberPrefix, now);
+            }
+            catch (DuplicateKeyException ex)
+            {
+                await ReleaseIfNeededAsync(reserved, orderSaved);
+                if (ex.IndexName is { } index && index != IdempotencyIndex)
+                    throw new ConflictException("order_number_conflict", "No free order number was found. Please try again.");
 
-                return order;
-            }, cancellationToken);
-        }
-        catch (DuplicateKeyException)
-        {
-            // A concurrent request with the same idempotency key won the race.
-            await ReleaseIfNeededAsync(reserved, orderSaved);
-            return await FindReplayAsync(command, fingerprint, cancellationToken) ?? throw new ConflictException(
-                "duplicate_order", "The order could not be created because of a conflicting request.");
-        }
-        catch (DomainException)
-        {
-            await ReleaseIfNeededAsync(reserved, orderSaved);
+                // A concurrent request with the same idempotency key won the race.
+                return await FindReplayAsync(command, fingerprint, cancellationToken) ?? throw new ConflictException(
+                    "duplicate_order", "The order could not be created because of a conflicting request.");
+            }
+            catch (DomainException)
+            {
+                await ReleaseIfNeededAsync(reserved, orderSaved);
 
-            // The winner of a same-key race may have taken the last units; answer with its order.
-            var replayAfterFailure = await FindReplayAsync(command, fingerprint, cancellationToken);
-            if (replayAfterFailure is not null)
-                return replayAfterFailure;
+                // The winner of a same-key race may have taken the last units; answer with its order.
+                var replayAfterFailure = await FindReplayAsync(command, fingerprint, cancellationToken);
+                if (replayAfterFailure is not null)
+                    return replayAfterFailure;
 
-            throw;
-        }
-        catch
-        {
-            await ReleaseIfNeededAsync(reserved, orderSaved);
-            throw;
+                throw;
+            }
+            catch
+            {
+                await ReleaseIfNeededAsync(reserved, orderSaved);
+                throw;
+            }
         }
 
         _logger.LogInformation("Order {OrderNumber} placed by {UserId} for {Total} {Currency}",

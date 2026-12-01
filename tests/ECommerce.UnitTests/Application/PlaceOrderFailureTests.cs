@@ -1,5 +1,6 @@
 using System.Linq.Expressions;
 using ECommerce.Application.DTOs.Orders;
+using ECommerce.Application.Interfaces.Persistence;
 using ECommerce.Application.Orders.Commands;
 using ECommerce.Application.Validators;
 using ECommerce.Domain.Entities;
@@ -23,6 +24,22 @@ public class PlaceOrderFailureTests
     {
         public override Task InsertAsync(Order entity, CancellationToken cancellationToken = default) =>
             throw new TimeoutException("simulated write failure");
+    }
+
+    /// <summary>
+    /// The first insert collides on the order number index, like a second order that drew the same number.
+    /// </summary>
+    private sealed class OrderNumberCollisionOnce : InMemoryRepository<Order>
+    {
+        public List<string> Attempted { get; } = [];
+
+        public override Task InsertAsync(Order entity, CancellationToken cancellationToken = default)
+        {
+            Attempted.Add(entity.OrderNumber);
+            return Attempted.Count == 1
+                ? throw new DuplicateKeyException("E11000 duplicate key error collection: shop.orders index: orderNumber_1 dup key", indexName: "orderNumber_1")
+                : base.InsertAsync(entity, cancellationToken);
+        }
     }
 
     private sealed class FailingCarts : InMemoryRepository<Cart>
@@ -146,5 +163,21 @@ public class PlaceOrderFailureTests
         second.IsReplay.Should().BeTrue();
         second.Order.Id.Should().Be(first.Order.Id);
         (await _products.GetByIdAsync("p1"))!.StockQuantity.Should().Be(3);
+    }
+
+    [Fact]
+    public async Task An_order_number_collision_is_retried_with_a_new_number()
+    {
+        var orders = new OrderNumberCollisionOnce();
+        var carts = new InMemoryRepository<Cart>();
+        carts.Seed(CartWithTwoLines());
+
+        var result = await Handler(orders, carts).Handle(Command(), CancellationToken.None);
+
+        orders.Attempted.Should().HaveCount(2);
+        orders.Attempted[1].Should().NotBe(orders.Attempted[0]);
+        result.Order.OrderNumber.Should().Be(orders.Attempted[1]);
+        (await _products.GetByIdAsync("p1"))!.StockQuantity.Should().Be(3, "stock is reserved once, for the order that was stored");
+        (await _products.GetByIdAsync("p2"))!.StockQuantity.Should().Be(4);
     }
 }

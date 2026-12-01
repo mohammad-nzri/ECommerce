@@ -162,8 +162,21 @@ public class MongoRepository<T> : IRepository<T> where T : BaseEntity
         }
         catch (MongoWriteException ex) when (ex.WriteError?.Category == ServerErrorCategory.DuplicateKey)
         {
-            throw new DuplicateKeyException(ex.WriteError.Message, ex);
+            throw new DuplicateKeyException(ex.WriteError.Message, ex, IndexNameOf(ex.WriteError.Message));
         }
+    }
+
+    /// <summary>
+    /// Reads the index name from a duplicate key message
+    /// ("E11000 duplicate key error collection: db.orders index: orderNumber_1 dup key: ...").
+    /// </summary>
+    internal static string? IndexNameOf(string? message)
+    {
+        if (message is null)
+            return null;
+
+        var match = System.Text.RegularExpressions.Regex.Match(message, @"index: (\S+) dup key");
+        return match.Success ? match.Groups[1].Value : null;
     }
 
     protected static async Task Translate(Func<Task> write)

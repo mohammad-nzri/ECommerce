@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using ECommerce.IntegrationTests.Infrastructure;
+using Microsoft.Extensions.DependencyInjection;
 using MongoDB.Bson;
 using MongoDB.Driver;
 
@@ -32,6 +33,22 @@ public abstract class ConsistencyTests : IntegrationTestBase
 
     private Task<long> OrderCountAsync(FilterDefinition<BsonDocument>? filter = null) =>
         Factory.Collection("orders").CountDocumentsAsync(filter ?? Builders<BsonDocument>.Filter.Empty);
+
+    [SkippableFact]
+    public async Task A_duplicate_key_names_the_index_that_was_violated()
+    {
+        SkipWhenMongoIsUnavailable();
+        using (var client = CreateClient()) // starting the app runs the migrations that create the indexes
+            (await client.GetAsync("/health")).EnsureSuccessStatusCode();
+        await using var scope = Factory.Services.CreateAsyncScope();
+        var orders = scope.ServiceProvider.GetRequiredService<ECommerce.Application.Interfaces.Persistence.IRepository<ECommerce.Domain.Entities.Order>>();
+
+        await orders.InsertAsync(new ECommerce.Domain.Entities.Order { OrderNumber = "ORD-DUP-1", UserId = "u1", IdempotencyKey = "k1" });
+        var act = () => orders.InsertAsync(new ECommerce.Domain.Entities.Order { OrderNumber = "ORD-DUP-1", UserId = "u2", IdempotencyKey = "k2" });
+
+        (await act.Should().ThrowAsync<ECommerce.Application.Interfaces.Persistence.DuplicateKeyException>())
+            .Which.IndexName.Should().Be("orderNumber_1");
+    }
 
     [SkippableFact]
     public async Task Parallel_adds_to_a_new_cart_keep_every_line()

@@ -5,8 +5,14 @@ namespace ECommerce.Application.Interfaces.Persistence;
 /// </summary>
 public sealed class DuplicateKeyException : Exception
 {
-    public DuplicateKeyException(string message, Exception? innerException = null)
+    public DuplicateKeyException(string message, Exception? innerException = null, string? indexName = null)
         : base(message, innerException)
     {
+        IndexName = indexName;
     }
+
+    /// <summary>
+    /// The unique index that was violated, when the database reported it.
+    /// </summary>
+    public string? IndexName { get; }
 }
