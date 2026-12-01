@@ -10,8 +10,23 @@ from tab strips whose tabs are separate Razor partials.
 
 ![Product editor](docs/screenshots/admin-product-edit-inventory.png)
 
+## Quick start
+
+Requirements: .NET 8 SDK and a MongoDB 6+ server on `localhost:27017` (a single-node replica set is
+best; a standalone server also works, see [Getting started](#getting-started)).
+
+```bash
+git clone <this repository> ECommerce && cd ECommerce
+dotnet run --project src/ECommerce.API --launch-profile http
+```
+
+Open http://localhost:5000/swagger for the API and http://localhost:5000/admin for the admin panel,
+and sign in as `admin@shop.local` / `Admin123!` (demo data is seeded on the first start in
+Development). Use another server with `Mongo__ConnectionString`.
+
 ## Contents
 
+- [Quick start](#quick-start)
 - [Features](#features)
 - [Tech stack](#tech-stack)
 - [Architecture](#architecture)
@@ -310,8 +325,14 @@ editor) `$set` only the catalog fields, and staff change stock with a relative a
 kind of guarded `$inc`. An integration test runs 30 orders while the product is being edited with a
 stale stock value and checks that exactly 30 units are gone.
 
-On a replica set the reservations, the order insert and the cart reset run in one transaction. On a
-standalone server, lines that were already reserved are released if a later step fails.
+On a replica set the reservations, the order insert and the cart update run in one transaction. On a
+standalone server, lines that were already reserved are released if a later step fails. Checkout takes
+only the ordered quantities out of the cart, so an item added while the order was being placed stays
+there.
+
+Carts carry a version number. Every change re-reads the cart and replaces it only if the version is
+unchanged, retrying a few times otherwise, so parallel changes to one cart are never lost and two
+parallel first adds both succeed. After repeated collisions the request fails with `409 cart_conflict`.
 
 Prices are copied into the order lines when the order is placed, so later catalog changes do not
 alter existing orders.
@@ -335,7 +356,11 @@ stateDiagram-v2
 - Status updates are written with an expected-state filter, so two concurrent cancellations cannot both
   succeed and stock is returned exactly once.
 - Customers can cancel a `Pending` order at any time and a `Paid` order within the cancellation window
-  (store setting, default 24 hours) if cancellation after payment is enabled.
+  (store setting, default 24 hours) if cancellation after payment is enabled. The status the policy
+  was checked against is part of the update, so an order marked `Paid` in the meantime is not
+  cancelled (`409 concurrent_update`).
+- Order numbers are random (`ORD-yyyyMMdd-XXXXXX`, prefix configurable). If a new order draws a number that is already
+  taken, checkout retries with a new one.
 - Each change is recorded in the order's status history with time, user and note.
 
 ## Admin panel and tab strips
@@ -427,7 +452,8 @@ authorization policy. The matrix is visible on the *Security* settings tab.
 **Caching.** `ICacheBase` is backed by a size-limited memory cache. Keys are grouped by prefix
 (`ecommerce.product.`, `ecommerce.category.`, `ecommerce.setting.`, `ecommerce.permission.`) and
 removed by event handlers when the underlying entities change. Concurrent misses for the same key
-load the value once.
+load the value once, and a value whose load started before an invalidation is returned but not cached,
+so a slow read can never put an outdated entry back.
 
 ## Database: migrations and seeding
 
@@ -442,6 +468,7 @@ On start-up (`Seed:InitializeDatabase`) the application:
 | 1.1.0 | Order status index for the admin order list |
 | 1.2.0 | Default permission records |
 | 1.3.0 | `refresh_tokens` collection with unique and TTL indexes; tokens stored on user documents are dropped (signed-in API clients log in once more) |
+| 1.4.0 | Index on `items.productId` for the product sales figures |
 
 To add a migration, implement `IMigration` with the next version; it is discovered automatically.
 
@@ -472,7 +499,7 @@ Errors are returned as `application/problem+json` with a stable `code` and the `
 | 401 | Missing or invalid token, wrong credentials, locked account (only reported when the password is correct), refresh token reuse |
 | 403 | Missing permission, or registration is disabled |
 | 404 | Unknown resource or route; also returned for orders that belong to another customer |
-| 409 | Duplicate email / SKU / slug, insufficient stock, idempotency key reuse, concurrent update |
+| 409 | Duplicate email / SKU / slug, insufficient stock, idempotency key reuse, concurrent update, `cart_conflict` |
 | 422 | Business rule: empty cart, invalid status transition, cancellation not allowed, minimum order total, unknown category |
 | 429 | Auth rate limit exceeded |
 
@@ -482,12 +509,13 @@ Errors are returned as `application/problem+json` with a stable `code` and the `
 dotnet test
 ```
 
-**Unit tests** (`tests/ECommerce.UnitTests`) need nothing external. They cover the state machine,
+**Unit tests** (`tests/ECommerce.UnitTests`, 132) need nothing external. They cover the state machine,
 cancellation policy, order totals, shipping, slugs, validators, the mediator, the bounded cache, JWT
 and password hashing, and the order and auth flows through in-memory repositories (idempotent replay,
-stock release on failure, refresh token rotation and reuse detection, lockout).
+stock release on failure, order number collisions, carts changed by a parallel request, refresh token
+rotation and reuse detection, lockout).
 
-**Integration tests** (`tests/ECommerce.IntegrationTests`) host the real application with
+**Integration tests** (`tests/ECommerce.IntegrationTests`, 90) host the real application with
 `WebApplicationFactory` against a real MongoDB. MongoDB is resolved in this order:
 
 1. `ECOMMERCE_TEST_MONGO` environment variable, e.g.
@@ -502,8 +530,9 @@ stock release on failure, refresh token rotation and reuse detection, lockout).
 They cover the auth flow and token handling (including races between login, refresh and logout and
 parallel wrong passwords), admin and API authorization, ownership checks, CSRF protection, catalog
 permissions, stock adjustments, checkout and idempotent replay, parallel orders and parallel same-key
-requests, product edits during checkout, failures in the middle of checkout, input bounds, cache
-invalidation, and the admin sign-in and tabbed pages. The checkout consistency tests run twice, once
+requests, parallel cart changes, product edits during checkout, failures in the middle of checkout,
+input bounds, cache invalidation, sales figures, security headers, and the admin sign-in and tabbed
+pages. The checkout consistency tests run twice, once
 with transactions and once without, so both code paths stay covered.
 
 ```powershell
@@ -541,21 +570,23 @@ each point.
 | Input bounds | Cart quantities 1–1000 per line, checked in the validators and again at checkout against stored carts; long arithmetic when lines are merged; order totals must be above zero; `page` capped at 10 000; picture URLs limited to http(s) and site paths. | `CartServiceTests`, `PlaceOrderCommandHandlerTests`, `CheckoutTests`, `AccessControlTests`, `ValidatorTests` |
 | Idempotency | Unique index on `userId + idempotencyKey` plus a request fingerprint. Parallel requests with one key produce one order; the others return it as a replay, whether they lose on the index, find the cart already emptied or find the stock already taken by the winner. | `ConsistencyTests.Parallel_requests_with_the_same_key_create_one_order`, `PlaceOrderFailureTests` |
 | Multi-step writes | On a replica set, stock reservations, order insert and cart reset run in one transaction (retried on transient errors). Without transactions, reservations are released if anything fails before the order is stored; once the order is stored it is the commit point and a failure to empty the cart is logged, not undone. Status changes use an expected-state filter, so concurrent cancellations restock once. | `ConsistencyTests` (both modes), `PlaceOrderFailureTests`, `ChangeOrderStatusCommandHandlerTests` |
-| Caching | Product, category, setting and permission caches are cleared by event handlers after inserts, updates, deletes, orders, cancellations, stock adjustments and released stock. Settings are cached as JSON, so callers cannot change the cached copy. | `CachingTests`, `MemoryCacheBaseTests` |
+| Carts | Versioned writes with retry; checkout removes only the ordered quantities. | `CartServiceTests`, `PlaceOrderCommandHandlerTests`, `ConsistencyTests` |
+| Caching | Product, category, setting and permission caches are cleared by event handlers after inserts, updates, deletes, orders, cancellations, stock adjustments and released stock. A load that overlaps an invalidation is not cached. Settings are cached as JSON, so callers cannot change the cached copy. | `CachingTests`, `MemoryCacheBaseTests` |
+| Browser security | `X-Content-Type-Options`, `X-Frame-Options: DENY`, `Referrer-Policy`, `Permissions-Policy` and a Content Security Policy on every response (nothing allowed for the API; own files, the Bootstrap CDN and inline style attributes for the admin panel). HSTS (365 days) in `Production` over HTTPS. | `SecurityHeadersTests` |
+| Reports | Dashboard revenue and product sales are MongoDB aggregations; the low-stock list and recent orders are limited queries. | `ReportingTests` |
 
 ### Known gaps
 
-- Cart writes replace the whole cart document. Two requests changing the same cart at the same moment
-  can lose one change, and two simultaneous first adds can collide on the unique `userId` index (409).
-  The order itself is never affected.
-- A duplicate-key error on the order number during checkout is reported as `409 duplicate_order`
-  rather than retried with a new number.
-- A customer cancellation checks the policy and changes the status in two steps, so a `Pending` order
-  that is marked `Paid` in between can still be cancelled by the customer.
-- The dashboard and the product *Sales* tab load whole result sets into memory; fine for a demo shop,
-  not for a large catalog.
-- No HSTS or security headers (CSP, `X-Content-Type-Options`, `X-Frame-Options`) are sent yet, and
-  data protection keys are not persisted.
+- The cache is in-process. With several instances, an instance keeps serving its cached copy until the
+  entry expires (the product cache duration is a catalog setting); see *Before going live*.
+- Data protection keys are not persisted, so admin cookies and antiforgery tokens do not survive a
+  restart or work across instances until a key store is configured.
+- Without a replica set, a crash between "order cancelled" and "stock returned" can leave stock lower
+  than it should be. The replica-set setup does not have this gap.
+- The admin Content Security Policy allows inline `style` attributes (`'unsafe-inline'` for styles
+  only), because a few views use them; scripts are limited to the site and the Bootstrap CDN.
+- The Docker image, the Compose file and the GitHub Actions workflow have not been run as part of this
+  repository's local checks; the same build and test commands were run directly.
 
 ### Before going live
 
@@ -576,8 +607,6 @@ each point.
   `ICacheBase` with a distributed implementation and publish invalidations to all nodes.
 - Access tokens stay valid until they expire (15 minutes by default) after an account is disabled;
   shorten `Jwt:AccessTokenMinutes` if that window is too long.
-- Without a replica set, a crash between "order cancelled" and "stock returned" can leave stock lower
-  than it should be. The replica-set setup does not have this gap.
 - Review the rate limit on `/api/auth/*` and the admin login (`RateLimiting:AuthPermitLimit`) for your traffic and put the
   API behind a gateway or WAF for wider rate limiting.
 

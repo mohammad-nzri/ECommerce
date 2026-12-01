@@ -32,11 +32,12 @@ what happened to be deployed.
    key. A match with the same body fingerprint is returned as a replay.
 3. Cart lines are resolved against the catalog and copied into order lines (price snapshot).
 4. Inside `IUnitOfWork.ExecuteAsync`, each line reserves stock with a guarded `$inc`, the order is
-   inserted and the cart emptied. On a replica set this is one transaction, retried on transient
-   errors.
+   inserted and the ordered quantities are taken out of the cart (a versioned write, so lines added in
+   the meantime stay). On a replica set this is one transaction, retried on transient errors.
 5. Without transactions, a failure after some reservations releases them again.
 6. A duplicate-key error on the idempotency index means a parallel request with the same key won;
-   the handler returns that order as a replay.
+   the handler returns that order as a replay. A duplicate on the order number index is retried with
+   a new number (up to three attempts).
 7. `OrderPlacedEvent` is published after the write.
 
 ## Concurrency
@@ -52,6 +53,9 @@ what happened to be deployed.
 | Parallel wrong passwords | Failure counter is an atomic `$inc`; the lock is set from the returned value, and a successful login is conditional on the account not being locked |
 | Stale stock after a failed order | Released stock publishes `ProductStockReleasedEvent`, which clears the product cache |
 | Double restock on cancel | Status update filtered on the previous status |
+| Customer cancels while the order is being marked paid | The status the policy checked is passed as the expected status |
+| Two changes to one cart | Cart `version` in the update filter; the loser re-reads and re-applies its change |
+| Stale value cached after an invalidation | Generation counter in `MemoryCacheBase`; a load that overlaps an invalidation is not stored |
 | Stale cache | Event handlers remove cache entries by prefix after writes |
 | Thundering herd on a cache miss | Per-key lock in `MemoryCacheBase` |
 
