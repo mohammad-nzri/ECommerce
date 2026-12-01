@@ -21,8 +21,8 @@ dotnet run --project src/ECommerce.API --launch-profile http
 ```
 
 Open http://localhost:5000/swagger for the API and http://localhost:5000/admin for the admin panel,
-and sign in as `admin@shop.local` / `Admin123!` (demo data is seeded on the first start in
-Development). Use another server with `Mongo__ConnectionString`.
+and sign in as `admin@shop.local` / `Admin123!` (demo accounts and data are seeded on the first
+start in Development only). Use another server with `Mongo__ConnectionString`.
 
 ## Contents
 
@@ -172,7 +172,7 @@ ECommerce.sln
 ### Option 1: Docker Compose
 
 ```bash
-cp .env.example .env      # then fill in JWT_SIGNING_KEY, ADMIN_PASSWORD and CUSTOMER_PASSWORD
+cp .env.example .env      # then fill in JWT_SIGNING_KEY and ADMIN_PASSWORD
 docker compose up --build
 ```
 
@@ -186,7 +186,9 @@ Generate a signing key with `openssl rand -base64 48`.
 | http://localhost:8080/swagger | Swagger UI, only with `SWAGGER_ENABLED=true` in `.env` |
 
 Compose starts MongoDB as a single-node replica set (so transactions are available), waits until it
-is healthy, then starts the API in the `Production` environment with the sample catalog. MongoDB runs
+is healthy, then starts the API in the `Production` environment. The only account is the administrator from
+`ADMIN_EMAIL` / `ADMIN_PASSWORD` (see [Production admin](#production-admin)); set
+`SEED_SAMPLE_DATA=true` in `.env` to add the sample catalog, which contains no accounts. MongoDB runs
 **without authentication**; its port is published on `127.0.0.1` only, so it is reachable from your
 machine but not from the network. The API itself is plain HTTP on port 8080: put a TLS-terminating
 reverse proxy in front of it before exposing it (see [Before going live](#before-going-live)).
@@ -224,15 +226,28 @@ A standalone MongoDB (no replica set) also works. The application detects that t
 available and falls back to compensating writes: if an order cannot be completed, stock that was
 already reserved is released.
 
-### Demo accounts (Development)
+### Demo accounts (Development only)
+
+These accounts are created only by `dotnet run` in the `Development` environment (or by the test
+suite), on an empty database.
 
 | Role | Email | Password |
 | --- | --- | --- |
 | Admin | `admin@shop.local` | `Admin123!` |
 | Customer | `customer@shop.local` | `Customer123!` |
 
-With Compose the same emails are used, with the passwords you put in `.env`. Demo data contains 4
-categories and 12 products. Seeding only runs against an empty database.
+Demo data contains 4 categories and 12 products. Seeding only runs against an empty database. The
+passwords above are public, so `Production` never creates the demo customer: it refuses to start when
+`Seed:CustomerEmail` or `Seed:CustomerPassword` is set.
+
+### Production admin
+
+In `Production` the only seeded account is the administrator from `Seed:AdminEmail` and
+`Seed:AdminPassword` (`ADMIN_EMAIL` / `ADMIN_PASSWORD` with Compose), created once if no user with
+that email exists. The application refuses to start when that password is shorter than 12 characters
+or is one of the demo passwords above. Leave `Seed:AdminEmail` empty to create no account. Change the
+password after the first sign-in and remove it from the environment. `ProductionSeedingTests` checks
+that a `Production` start creates no demo customer and that the demo passwords do not sign in.
 
 ## Configuration
 
@@ -250,8 +265,8 @@ All values can be set in `appsettings.json`, user secrets or environment variabl
 | `Cache:DefaultCacheMinutes` | `60` | |
 | `Cache:MaxEntries` | `10000` | Upper bound on cached entries |
 | `Seed:InitializeDatabase` | `true` | Run migrations and seeding on start-up |
-| `Seed:SampleData` | `false` | Demo categories, products and customer |
-| `Seed:AdminEmail` / `Seed:AdminPassword` | *(empty)* | Creates the first admin if no admin exists |
+| `Seed:SampleData` | `false` | Demo categories and products, plus the demo customer outside Production |
+| `Seed:AdminEmail` / `Seed:AdminPassword` | *(empty)* | Creates the first admin if no admin exists; in Production the password needs 12+ characters and cannot be a demo password |
 | `RateLimiting:AuthPermitLimit` | `20` | Requests per minute per client IP on `/api/auth/*` and the admin login form |
 | `ReverseProxy:Enabled` | `false` | Trust `X-Forwarded-For` / `X-Forwarded-Proto`. Only enable behind a proxy you control |
 | `Swagger:Enabled` | `false` | Always on in Development |
@@ -585,8 +600,9 @@ each point.
   than it should be. The replica-set setup does not have this gap.
 - The admin Content Security Policy allows inline `style` attributes (`'unsafe-inline'` for styles
   only), because a few views use them; scripts are limited to the site and the Bootstrap CDN.
-- The Docker image, the Compose file and the GitHub Actions workflow have not been run as part of this
-  repository's local checks; the same build and test commands were run directly.
+- The GitHub Actions workflow (build, format check, unit and integration tests against a MongoDB
+  replica set, Docker image build) runs on pushes to `main` and on pull requests, and passes.
+  `docker compose up` has not been tried end to end on the author's machine.
 
 ### Before going live
 
@@ -599,8 +615,8 @@ each point.
   issued as `Secure` and the rate limit applies per real client. Only do this when the proxy is the
   only way to reach the app, otherwise clients can spoof those headers.
 - Add authentication to MongoDB (the Compose file runs it without) and keep its port private.
-- Leave `SWAGGER_ENABLED` off on public deployments, and change or remove the demo customer
-  (`SEED_SAMPLE_DATA=false` skips the sample catalog and customer).
+- Leave `SWAGGER_ENABLED` off on public deployments and `SEED_SAMPLE_DATA` off unless you want the
+  sample catalog.
 - Persist ASP.NET Core data protection keys (shared volume, Redis or blob storage) when running more
   than one instance, otherwise admin cookies and antiforgery tokens stop working across instances.
 - The cache is in-process. With several instances, either keep cache durations short or replace

@@ -32,11 +32,9 @@ services:
       Mongo__Database: ecommerce
       # Required values come from .env (copy .env.example). Compose refuses to start without them.
       Jwt__SigningKey: ${JWT_SIGNING_KEY:?Set JWT_SIGNING_KEY in .env (at least 32 random characters, see .env.example)}
-      Seed__SampleData: ${SEED_SAMPLE_DATA:-true}
+      Seed__SampleData: ${SEED_SAMPLE_DATA:-false}
       Seed__AdminEmail: ${ADMIN_EMAIL:-admin@shop.local}
       Seed__AdminPassword: ${ADMIN_PASSWORD:?Set ADMIN_PASSWORD in .env}
-      Seed__CustomerEmail: ${CUSTOMER_EMAIL:-customer@shop.local}
-      Seed__CustomerPassword: ${CUSTOMER_PASSWORD:?Set CUSTOMER_PASSWORD in .env}
       Swagger__Enabled: ${SWAGGER_ENABLED:-false}
     volumes:
       - api-logs:/app/logs
