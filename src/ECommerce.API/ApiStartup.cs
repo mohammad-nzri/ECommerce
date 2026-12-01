@@ -1,6 +1,7 @@
 using ECommerce.API.Extensions;
 using ECommerce.API.Middleware;
 using ECommerce.Web.Common.Modules;
+using Microsoft.AspNetCore.HttpOverrides;
 using Serilog;
 
 namespace ECommerce.API;
@@ -22,6 +23,19 @@ public sealed class ApiStartup : IStartupPipeline
 
     public void Configure(WebApplication app)
     {
+        if (app.Configuration.GetValue("ReverseProxy:Enabled", false))
+        {
+            // Only for deployments where every request comes through a proxy you control: the
+            // client IP (rate limiting, logs) and scheme (secure cookies) are taken from its headers.
+            var forwarded = new ForwardedHeadersOptions
+            {
+                ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto
+            };
+            forwarded.KnownNetworks.Clear();
+            forwarded.KnownProxies.Clear();
+            app.UseForwardedHeaders(forwarded);
+        }
+
         app.UseMiddleware<CorrelationIdMiddleware>();
         app.UseSerilogRequestLogging();
         app.UseMiddleware<ExceptionHandlingMiddleware>();

@@ -249,4 +249,33 @@ public partial class SecurityTests : IntegrationTestBase
         statuses.Take(3).Should().OnlyContain(s => s == HttpStatusCode.OK);
         statuses.Skip(3).Should().OnlyContain(s => s == HttpStatusCode.TooManyRequests);
     }
+
+    [SkippableTheory]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    public async Task Admin_cookie_is_secure_when_the_proxy_reports_https(bool proxyEnabled, bool expectSecure)
+    {
+        SkipWhenMongoIsUnavailable();
+        await using var factory = new ApiFactory(Mongo.ConnectionString!, Mongo.CreateDatabaseName(),
+            overrides: new Dictionary<string, string?> { ["ReverseProxy:Enabled"] = proxyEnabled ? "true" : "false" });
+        using var browser = factory.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            AllowAutoRedirect = false,
+            HandleCookies = true,
+            BaseAddress = new Uri("http://localhost")
+        });
+        browser.DefaultRequestHeaders.Add("X-Forwarded-Proto", "https");
+
+        var html = await browser.GetStringAsync("/admin/account/login");
+        var response = await browser.PostAsync("/admin/account/login", new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["Email"] = ApiFactory.AdminEmail,
+            ["Password"] = ApiFactory.AdminPassword,
+            ["__RequestVerificationToken"] = AntiforgeryField().Match(html).Groups[1].Value
+        }));
+
+        response.StatusCode.Should().Be(HttpStatusCode.Redirect);
+        var cookie = response.Headers.GetValues("Set-Cookie").Single(c => c.StartsWith(".ECommerce.Admin=", StringComparison.Ordinal));
+        cookie.Contains("secure", StringComparison.OrdinalIgnoreCase).Should().Be(expectSecure, cookie);
+    }
 }

@@ -27,6 +27,9 @@ public sealed class AdminStartup : IStartupPipeline
                 options.Cookie.HttpOnly = true;
                 options.Cookie.SameSite = Microsoft.AspNetCore.Http.SameSiteMode.Strict;
                 options.Cookie.Path = "/admin";
+                // Secure whenever the request is HTTPS. Behind a TLS-terminating proxy, enable
+                // ReverseProxy:Enabled so the forwarded scheme is honoured.
+                options.Cookie.SecurePolicy = Microsoft.AspNetCore.Http.CookieSecurePolicy.SameAsRequest;
                 options.ExpireTimeSpan = TimeSpan.FromHours(8);
                 options.SlidingExpiration = true;
                 options.Events.OnValidatePrincipal = AdminPrincipalValidator.ValidateAsync;
