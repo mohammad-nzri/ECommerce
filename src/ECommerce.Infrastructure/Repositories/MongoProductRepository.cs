@@ -78,11 +78,7 @@ public sealed class MongoProductRepository : MongoRepository<Product>, IProductR
             .Set(p => p.UpdatedOnUtc, product.UpdatedOnUtc);
 
         var filter = Builders<Product>.Filter.Eq(p => p.Id, product.Id);
-        var result = await Translate(() => Session is null
-            ? Collection.UpdateOneAsync(filter, update, cancellationToken: cancellationToken)
-            : Collection.UpdateOneAsync(Session, filter, update, cancellationToken: cancellationToken));
-
-        return result.MatchedCount > 0;
+        return (await UpdateOneAsync(filter, update, cancellationToken)).MatchedCount > 0;
     }
 
     public async Task<Product?> AdjustStockAsync(string productId, int delta, CancellationToken cancellationToken = default)

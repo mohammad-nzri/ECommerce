@@ -26,8 +26,6 @@ public class User : BaseEntity
 
     public DateTime? LastLoginUtc { get; set; }
 
-    public List<RefreshToken> RefreshTokens { get; set; } = [];
-
     public bool IsLockedOut(DateTime utcNow) => LockoutEndUtc.HasValue && LockoutEndUtc.Value > utcNow;
 
     public static string Normalize(string email) => email.Trim().ToLowerInvariant();

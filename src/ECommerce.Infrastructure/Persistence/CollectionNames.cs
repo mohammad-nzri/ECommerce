@@ -9,6 +9,7 @@ public static class CollectionNames
     private static readonly Dictionary<Type, string> Names = new()
     {
         [typeof(User)] = "users",
+        [typeof(RefreshToken)] = "refresh_tokens",
         [typeof(Category)] = "categories",
         [typeof(Product)] = "products",
         [typeof(Cart)] = "carts",

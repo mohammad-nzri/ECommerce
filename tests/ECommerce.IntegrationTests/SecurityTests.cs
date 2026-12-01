@@ -33,8 +33,10 @@ public partial class SecurityTests : IntegrationTestBase
         passwordHash.Should().MatchRegex(@"^\$2[aby]\$1[2-9]\$");
         user.ToJson().Should().NotContain("Passw0rd!").And.NotContain(auth.RefreshToken);
 
-        var token = user["refreshTokens"].AsBsonArray.Single().AsBsonDocument;
+        user.Contains("refreshTokens").Should().BeFalse("refresh tokens live in their own collection");
+        var token = await Factory.Collection("refresh_tokens").Find(Builders<BsonDocument>.Filter.Eq("userId", user["_id"].ToString())).SingleAsync();
         token["tokenHash"].AsString.Should().Be(Sha256Hex(auth.RefreshToken));
+        token.ToJson().Should().NotContain(auth.RefreshToken);
     }
 
     [SkippableFact]
@@ -155,5 +157,96 @@ public partial class SecurityTests : IntegrationTestBase
         var response = await client.GetAsync("/admin/setting");
         response.StatusCode.Should().Be(HttpStatusCode.Redirect);
         response.Headers.Location!.ToString().Should().Contain("/admin/account/login");
+    }
+
+    [SkippableFact]
+    public async Task Logging_in_while_a_refresh_runs_does_not_revive_the_rotated_token()
+    {
+        SkipWhenMongoIsUnavailable();
+        var email = $"race-{Guid.NewGuid():N}@example.com";
+        await RegisterAsync(email);
+        using var client = CreateClient();
+
+        for (var attempt = 0; attempt < 15; attempt++)
+        {
+            var current = await LoginAsync(email, "Passw0rd!");
+
+            var refresh = client.PostAsJsonAsync("/api/auth/refresh", new { refreshToken = current.RefreshToken });
+            var login = client.PostAsJsonAsync("/api/auth/login", new { email, password = "Passw0rd!" });
+            await Task.WhenAll(refresh, login);
+            (await refresh).StatusCode.Should().Be(HttpStatusCode.OK);
+            (await login).StatusCode.Should().Be(HttpStatusCode.OK);
+
+            var replay = await client.PostAsJsonAsync("/api/auth/refresh", new { refreshToken = current.RefreshToken });
+            replay.StatusCode.Should().Be(HttpStatusCode.Unauthorized, $"attempt {attempt}: a rotated token must stay revoked");
+        }
+    }
+
+    [SkippableFact]
+    public async Task Parallel_wrong_passwords_still_lock_the_account()
+    {
+        SkipWhenMongoIsUnavailable();
+        var email = $"brute-{Guid.NewGuid():N}@example.com";
+        await RegisterAsync(email);
+        using var client = CreateClient();
+
+        var attempts = await Task.WhenAll(Enumerable.Range(0, 20).Select(i =>
+            client.PostAsJsonAsync("/api/auth/login", new { email, password = $"Wrong-{i}-password" })));
+
+        attempts.Should().OnlyContain(r => r.StatusCode == HttpStatusCode.Unauthorized);
+        var stored = await StoredUserAsync(email);
+        stored["lockoutEndUtc"].IsBsonNull.Should().BeFalse("20 failures are well above the limit of 5");
+
+        var correct = await client.PostAsJsonAsync("/api/auth/login", new { email, password = "Passw0rd!" });
+        correct.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        (await ProblemCodeAsync(correct)).Should().Be("account_locked");
+    }
+
+    [SkippableFact]
+    public async Task Locked_accounts_look_like_wrong_passwords_to_guessers()
+    {
+        SkipWhenMongoIsUnavailable();
+        var email = $"locked-{Guid.NewGuid():N}@example.com";
+        await RegisterAsync(email);
+        using var client = CreateClient();
+        for (var i = 0; i < 5; i++)
+            await client.PostAsJsonAsync("/api/auth/login", new { email, password = "Wrong-password-1" });
+
+        var guess = await client.PostAsJsonAsync("/api/auth/login", new { email, password = "Wrong-password-2" });
+        var unknown = await client.PostAsJsonAsync("/api/auth/login", new { email = $"nobody-{Guid.NewGuid():N}@example.com", password = "Wrong-password-2" });
+
+        (await ProblemCodeAsync(guess)).Should().Be("invalid_credentials");
+        (await ProblemCodeAsync(unknown)).Should().Be("invalid_credentials");
+    }
+
+    [SkippableFact]
+    public async Task The_admin_login_form_is_rate_limited()
+    {
+        SkipWhenMongoIsUnavailable();
+        await using var factory = new ApiFactory(Mongo.ConnectionString!, Mongo.CreateDatabaseName(),
+            overrides: new Dictionary<string, string?> { ["RateLimiting:AuthPermitLimit"] = "3" });
+        using var browser = factory.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            AllowAutoRedirect = false,
+            HandleCookies = true,
+            BaseAddress = new Uri("https://localhost")
+        });
+
+        var statuses = new List<HttpStatusCode>();
+        for (var i = 0; i < 5; i++)
+        {
+            var html = await browser.GetStringAsync("/admin/account/login");
+            var token = AntiforgeryField().Match(html).Groups[1].Value;
+            var response = await browser.PostAsync("/admin/account/login", new FormUrlEncodedContent(new Dictionary<string, string>
+            {
+                ["Email"] = ApiFactory.AdminEmail,
+                ["Password"] = "Wrong-password-1",
+                ["__RequestVerificationToken"] = token
+            }));
+            statuses.Add(response.StatusCode);
+        }
+
+        statuses.Take(3).Should().OnlyContain(s => s == HttpStatusCode.OK);
+        statuses.Skip(3).Should().OnlyContain(s => s == HttpStatusCode.TooManyRequests);
     }
 }

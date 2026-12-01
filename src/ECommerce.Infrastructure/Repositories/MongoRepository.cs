@@ -119,6 +119,11 @@ public class MongoRepository<T> : IRepository<T> where T : BaseEntity
         return result.MatchedCount > 0;
     }
 
+    protected async Task<UpdateResult> UpdateOneAsync(FilterDefinition<T> filter, UpdateDefinition<T> update, CancellationToken cancellationToken) =>
+        await Translate(() => Session is null
+            ? Collection.UpdateOneAsync(filter, update, cancellationToken: cancellationToken)
+            : Collection.UpdateOneAsync(Session, filter, update, cancellationToken: cancellationToken));
+
     protected IFindFluent<T, T> Find(FilterDefinition<T> filter) =>
         Session is null ? Collection.Find(filter) : Collection.Find(Session, filter);
 

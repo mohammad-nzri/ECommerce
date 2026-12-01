@@ -12,7 +12,7 @@ namespace ECommerce.API.Extensions;
 
 public static class ServiceCollectionExtensions
 {
-    public const string AuthRateLimitPolicy = "auth";
+    public const string AuthRateLimitPolicy = ECommerce.Web.Common.Security.RateLimitPolicies.Auth;
 
     public static IServiceCollection AddApiControllers(this IServiceCollection services)
     {

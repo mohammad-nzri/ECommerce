@@ -19,11 +19,14 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
 
     private readonly string _connectionString;
     private readonly bool _useTransactions;
+    private readonly IReadOnlyDictionary<string, string?> _overrides;
 
-    public ApiFactory(string connectionString, string databaseName, bool useTransactions = true)
+    public ApiFactory(string connectionString, string databaseName, bool useTransactions = true,
+        IReadOnlyDictionary<string, string?>? overrides = null)
     {
         _connectionString = connectionString;
         _useTransactions = useTransactions;
+        _overrides = overrides ?? new Dictionary<string, string?>();
         DatabaseName = databaseName;
     }
 
@@ -56,6 +59,9 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
             ["Serilog:MinimumLevel:Default"] = "Warning",
             ["Serilog:WriteTo:1:Args:path"] = Path.Combine(Path.GetTempPath(), "ecommerce-tests", "log-.log")
         };
+
+        foreach (var (key, value) in _overrides)
+            settings[key] = value;
 
         foreach (var (key, value) in settings)
             builder.UseSetting(key, value);

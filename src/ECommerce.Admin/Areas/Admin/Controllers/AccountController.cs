@@ -5,10 +5,12 @@ using ECommerce.Application.Interfaces.Security;
 using ECommerce.Application.Services;
 using ECommerce.Domain.Exceptions;
 using ECommerce.Domain.Security;
+using ECommerce.Web.Common.Security;
 using FluentValidation;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 
 namespace ECommerce.Admin.Areas.Admin.Controllers;
 
@@ -35,6 +37,7 @@ public sealed class AccountController : BaseAdminController
 
     [HttpPost]
     [AllowAnonymous]
+    [EnableRateLimiting(RateLimitPolicies.Auth)]
     public async Task<IActionResult> Login(LoginModel model, CancellationToken cancellationToken)
     {
         if (!ModelState.IsValid)
