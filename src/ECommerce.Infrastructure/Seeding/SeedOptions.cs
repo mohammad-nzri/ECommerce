@@ -10,9 +10,10 @@ public sealed class SeedOptions
     public bool InitializeDatabase { get; set; } = true;
 
     /// <summary>
-    /// Create demo categories, products and a demo customer on an empty database.
+    /// Create demo categories and products on an empty database, plus the demo customer when
+    /// <see cref="CustomerEmail"/> is set (never in Production). Off unless configured.
     /// </summary>
-    public bool SampleData { get; set; } = true;
+    public bool SampleData { get; set; }
 
     public string AdminEmail { get; set; } = string.Empty;
 

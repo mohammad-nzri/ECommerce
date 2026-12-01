@@ -60,7 +60,8 @@ public sealed class SecurityHeadersTests : IntegrationTestBase
     public async Task Production_sends_hsts_over_https()
     {
         SkipWhenMongoIsUnavailable();
-        await using var factory = new ApiFactory(Mongo.ConnectionString!, Mongo.CreateDatabaseName(), environment: "Production");
+        await using var factory = new ApiFactory(Mongo.ConnectionString!, Mongo.CreateDatabaseName(),
+            overrides: ApiFactory.ProductionSeed(), environment: "Production");
         using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://shop.example.com") });
 
         var response = await client.GetAsync("/api/categories");

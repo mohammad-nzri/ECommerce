@@ -16,6 +16,17 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
     public const string AdminPassword = "Admin123!";
     public const string CustomerEmail = "customer@test.local";
     public const string CustomerPassword = "Customer123!";
+    public const string ProductionAdminPassword = "Prod-Admin-Passw0rd-2026";
+
+    /// <summary>
+    /// Seed settings a Production start accepts: a strong admin password and no demo customer.
+    /// </summary>
+    public static Dictionary<string, string?> ProductionSeed() => new()
+    {
+        ["Seed:AdminPassword"] = ProductionAdminPassword,
+        ["Seed:CustomerEmail"] = "",
+        ["Seed:CustomerPassword"] = ""
+    };
 
     private readonly string _connectionString;
     private readonly bool _useTransactions;
