@@ -146,7 +146,7 @@ public class MongoRepository<T> : IRepository<T> where T : BaseEntity
         return new PagedResult<T>(items, page, pageSize, total);
     }
 
-    private static async Task<TResult> Translate<TResult>(Func<Task<TResult>> write)
+    protected static async Task<TResult> Translate<TResult>(Func<Task<TResult>> write)
     {
         try
         {
@@ -158,7 +158,7 @@ public class MongoRepository<T> : IRepository<T> where T : BaseEntity
         }
     }
 
-    private static async Task Translate(Func<Task> write)
+    protected static async Task Translate(Func<Task> write)
     {
         await Translate(async () =>
         {

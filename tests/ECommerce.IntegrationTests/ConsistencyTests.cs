@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Json;
 using ECommerce.IntegrationTests.Infrastructure;
 using MongoDB.Bson;
 using MongoDB.Driver;
@@ -108,7 +109,7 @@ public abstract class ConsistencyTests : IntegrationTestBase
         await AddToCartAsync(client, scarce.Id, 4);
 
         // Stock drops after the cart was filled, so the second line fails after the first was reserved.
-        await UpdateProductAsync(scarce, stock: 2);
+        (await AdjustStockAsync(scarce.Id, -3)).StatusCode.Should().Be(HttpStatusCode.OK);
 
         var response = await PlaceOrderAsync(client, Guid.NewGuid().ToString());
 
@@ -121,6 +122,40 @@ public abstract class ConsistencyTests : IntegrationTestBase
 
         var cart = await client.GetStringAsync("/api/cart");
         cart.Should().Contain("\"totalQuantity\":7");
+    }
+
+    [SkippableFact]
+    public async Task Product_edits_during_checkout_never_overwrite_reserved_stock()
+    {
+        SkipWhenMongoIsUnavailable();
+        const int initialStock = 40;
+        const int orders = 30;
+        var product = await CreateProductAsync(stock: initialStock, price: 20m);
+        var clients = await CustomersWithCartAsync(orders, product.Id, _ => 1);
+        using var admin = CreateClient(await AdminTokenAsync());
+
+        // Every edit carries the stock level the admin saw before the orders came in.
+        var edits = Enumerable.Range(0, 15).Select(async i =>
+        {
+            var response = await admin.PutAsJsonAsync($"/api/products/{product.Id}", new
+            {
+                name = product.Name,
+                sku = product.Sku,
+                categoryId = product.CategoryId,
+                price = 20m + i,
+                stockQuantity = initialStock
+            });
+            response.StatusCode.Should().Be(HttpStatusCode.OK);
+        });
+        var placing = clients.Select(c => PlaceOrderAsync(c, Guid.NewGuid().ToString())).ToList();
+
+        await Task.WhenAll(edits);
+        var responses = await Task.WhenAll(placing);
+
+        responses.Should().OnlyContain(r => r.StatusCode == HttpStatusCode.Created);
+        (await StockInDatabaseAsync(product.Id)).Should().Be(initialStock - orders);
+        (await OrderCountAsync()).Should().Be(orders);
+        clients.ForEach(c => c.Dispose());
     }
 
     [SkippableFact]

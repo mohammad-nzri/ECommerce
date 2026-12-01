@@ -139,7 +139,7 @@ public abstract class IntegrationTestBase : IAsyncLifetime
 
     protected async Task<string> AdminTokenAsync() => (await LoginAsync(ApiFactory.AdminEmail, ApiFactory.AdminPassword)).AccessToken;
 
-    protected async Task UpdateProductAsync(ProductResult product, decimal? price = null, int? stock = null)
+    protected async Task UpdateProductAsync(ProductResult product, decimal? price = null)
     {
         using var client = CreateClient(await AdminTokenAsync());
         var response = await client.PutAsJsonAsync($"/api/products/{product.Id}", new
@@ -147,10 +147,15 @@ public abstract class IntegrationTestBase : IAsyncLifetime
             name = product.Name,
             sku = product.Sku,
             categoryId = product.CategoryId,
-            price = price ?? product.Price,
-            stockQuantity = stock ?? product.StockQuantity
+            price = price ?? product.Price
         });
         response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+    }
+
+    protected async Task<HttpResponseMessage> AdjustStockAsync(string productId, int delta, string? accessToken = null)
+    {
+        using var client = CreateClient(accessToken ?? await AdminTokenAsync());
+        return await client.PostAsJsonAsync($"/api/products/{productId}/stock-adjustments", new { delta, reason = "Stock count" });
     }
 
     protected static object Address() => new

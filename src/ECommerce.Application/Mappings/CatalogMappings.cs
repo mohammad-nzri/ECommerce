@@ -84,7 +84,6 @@ public static class CatalogMappings
         product.CategoryId = request.CategoryId;
         product.Price = request.Price;
         product.OldPrice = request.OldPrice;
-        product.StockQuantity = request.StockQuantity;
         product.LowStockThreshold = request.LowStockThreshold;
         product.Published = request.Published;
         product.Pictures = request.Pictures

@@ -10,6 +10,7 @@ using ECommerce.Domain.Settings;
 using ECommerce.SharedKernel.Mediator;
 using ECommerce.SharedKernel.Paging;
 using FluentValidation;
+using Microsoft.Extensions.Logging;
 
 namespace ECommerce.Application.Services;
 
@@ -23,7 +24,9 @@ public sealed class ProductService : IProductService
     private readonly IMediator _mediator;
     private readonly IValidator<ProductRequest> _validator;
     private readonly IValidator<ProductListQuery> _queryValidator;
+    private readonly IValidator<StockAdjustmentRequest> _stockValidator;
     private readonly TimeProvider _clock;
+    private readonly ILogger<ProductService> _logger;
 
     public ProductService(
         IProductRepository products,
@@ -34,7 +37,9 @@ public sealed class ProductService : IProductService
         IMediator mediator,
         IValidator<ProductRequest> validator,
         IValidator<ProductListQuery> queryValidator,
-        TimeProvider clock)
+        IValidator<StockAdjustmentRequest> stockValidator,
+        TimeProvider clock,
+        ILogger<ProductService> logger)
     {
         _products = products;
         _categories = categories;
@@ -44,7 +49,9 @@ public sealed class ProductService : IProductService
         _mediator = mediator;
         _validator = validator;
         _queryValidator = queryValidator;
+        _stockValidator = stockValidator;
         _clock = clock;
+        _logger = logger;
     }
 
     public async Task<PagedResult<ProductSummaryDto>> SearchAsync(ProductListQuery query, bool includeUnpublished, CancellationToken cancellationToken = default)
@@ -101,7 +108,7 @@ public sealed class ProductService : IProductService
         await EnsureUniqueAsync(request, slug, excludeId: null, cancellationToken);
         await EnsureCategoryExistsAsync(request.CategoryId, cancellationToken);
 
-        var product = new Product { CreatedOnUtc = _clock.GetUtcNow().UtcDateTime };
+        var product = new Product { CreatedOnUtc = _clock.GetUtcNow().UtcDateTime, StockQuantity = request.StockQuantity };
         product.Apply(request, slug);
 
         await _products.InsertAsync(product, cancellationToken);
@@ -122,10 +129,38 @@ public sealed class ProductService : IProductService
         await EnsureUniqueAsync(request, slug, excludeId: id, cancellationToken);
         await EnsureCategoryExistsAsync(request.CategoryId, cancellationToken);
 
+        // The stock level in the request is ignored here: a full replace would overwrite units that
+        // orders reserved since the product was loaded. Use AdjustStockAsync to change stock.
         product.Apply(request, slug);
         product.UpdatedOnUtc = _clock.GetUtcNow().UtcDateTime;
 
-        await _products.UpdateAsync(product, cancellationToken);
+        if (!await _products.UpdateDetailsAsync(product, cancellationToken))
+            throw new NotFoundException(nameof(Product), id);
+
+        product = await _products.GetByIdAsync(id, cancellationToken) ?? throw new NotFoundException(nameof(Product), id);
+        await _mediator.Publish(new EntityUpdated<Product>(product), cancellationToken);
+
+        var categoryNames = await GetCategoryNamesAsync(cancellationToken);
+        return product.ToDto(categoryNames.GetValueOrDefault(product.CategoryId));
+    }
+
+    public async Task<ProductDto> AdjustStockAsync(string id, StockAdjustmentRequest request, CancellationToken cancellationToken = default)
+    {
+        await _stockValidator.ValidateAndThrowAsync(request, cancellationToken);
+
+        var current = await _products.GetByIdAsync(id, cancellationToken)
+            ?? throw new NotFoundException(nameof(Product), id);
+
+        var product = await _products.AdjustStockAsync(id, request.Delta, cancellationToken);
+        if (product is null)
+        {
+            var latest = await _products.GetByIdAsync(id, cancellationToken) ?? throw new NotFoundException(nameof(Product), id);
+            throw new InsufficientStockException(id, current.Name, -request.Delta, latest.StockQuantity);
+        }
+
+        _logger.LogInformation("Stock of {ProductId} adjusted by {Delta} to {StockQuantity}. Reason: {Reason}",
+            id, request.Delta, product.StockQuantity, request.Reason ?? "(none)");
+
         await _mediator.Publish(new EntityUpdated<Product>(product), cancellationToken);
 
         var categoryNames = await GetCategoryNamesAsync(cancellationToken);

@@ -73,3 +73,12 @@ internal static class SlugRules
     public const string Pattern = "^[a-z0-9]+(?:-[a-z0-9]+)*$";
     public const string Message = "Slug may only contain lowercase letters, digits and single hyphens.";
 }
+
+public sealed class StockAdjustmentRequestValidator : AbstractValidator<StockAdjustmentRequest>
+{
+    public StockAdjustmentRequestValidator()
+    {
+        RuleFor(x => x.Delta).NotEqual(0).InclusiveBetween(-1_000_000, 1_000_000);
+        RuleFor(x => x.Reason).MaximumLength(200);
+    }
+}

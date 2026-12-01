@@ -110,6 +110,10 @@ public sealed record ProductRequest
     /// <example>99.90</example>
     public decimal? OldPrice { get; init; }
 
+    /// <summary>
+    /// Initial stock level. Only used when the product is created; updates ignore it so they cannot
+    /// overwrite units reserved by orders. Change stock with POST /api/products/{id}/stock-adjustments.
+    /// </summary>
     /// <example>25</example>
     public int StockQuantity { get; init; }
 
@@ -170,4 +174,16 @@ public sealed record ProductListQuery
     /// Only honoured for callers allowed to manage the catalog.
     /// </summary>
     public bool IncludeUnpublished { get; init; }
+}
+
+/// <summary>
+/// A relative change to a product's stock level, e.g. +20 for a delivery or -2 for damaged goods.
+/// </summary>
+public sealed record StockAdjustmentRequest
+{
+    /// <summary>Units to add (positive) or remove (negative). Must not be zero.</summary>
+    public int Delta { get; init; }
+
+    /// <summary>Optional note, e.g. "Delivery 2026-12-01", written to the log.</summary>
+    public string? Reason { get; init; }
 }

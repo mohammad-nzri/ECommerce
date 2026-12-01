@@ -69,4 +69,62 @@ public class CatalogTests : IntegrationTestBase
 
         response.StatusCode.Should().Be(HttpStatusCode.NotFound);
     }
+
+    [SkippableFact]
+    public async Task Product_updates_leave_the_stock_level_alone()
+    {
+        SkipWhenMongoIsUnavailable();
+        var product = await CreateProductAsync(stock: 12, price: 10m);
+        using var admin = CreateClient(await AdminTokenAsync());
+
+        var response = await admin.PutAsJsonAsync($"/api/products/{product.Id}", new
+        {
+            name = product.Name,
+            sku = product.Sku,
+            categoryId = product.CategoryId,
+            price = 11m,
+            stockQuantity = 999
+        });
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await StockInDatabaseAsync(product.Id)).Should().Be(12);
+        (await StockOfAsync(product.Id)).Should().Be(12);
+    }
+
+    [SkippableFact]
+    public async Task Stock_is_changed_through_relative_adjustments()
+    {
+        SkipWhenMongoIsUnavailable();
+        var product = await CreateProductAsync(stock: 10);
+
+        var added = await AdjustStockAsync(product.Id, 5);
+        added.StatusCode.Should().Be(HttpStatusCode.OK, await added.Content.ReadAsStringAsync());
+        (await ReadAsync<ProductResult>(added)).StockQuantity.Should().Be(15);
+        (await StockOfAsync(product.Id)).Should().Be(15, "the cached product must be refreshed");
+
+        var tooMuch = await AdjustStockAsync(product.Id, -16);
+        tooMuch.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        (await ProblemCodeAsync(tooMuch)).Should().Be("insufficient_stock");
+        (await StockInDatabaseAsync(product.Id)).Should().Be(15);
+
+        (await AdjustStockAsync(product.Id, 0)).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await AdjustStockAsync("000000000000000000000000", 1)).StatusCode.Should().Be(HttpStatusCode.NotFound);
+
+        var customer = await RegisterAsync();
+        (await AdjustStockAsync(product.Id, 100, customer.AccessToken)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await StockInDatabaseAsync(product.Id)).Should().Be(15);
+    }
+
+    [SkippableFact]
+    public async Task Parallel_stock_adjustments_are_all_applied()
+    {
+        SkipWhenMongoIsUnavailable();
+        var product = await CreateProductAsync(stock: 5);
+        var token = await AdminTokenAsync();
+
+        var responses = await Task.WhenAll(Enumerable.Range(0, 20).Select(i => AdjustStockAsync(product.Id, i % 2 == 0 ? 3 : -1, token)));
+
+        responses.Should().OnlyContain(r => r.StatusCode == HttpStatusCode.OK);
+        (await StockInDatabaseAsync(product.Id)).Should().Be(5 + 10 * 3 - 10);
+    }
 }

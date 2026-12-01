@@ -13,5 +13,10 @@ public interface IProductService
 
     Task<ProductDto> UpdateAsync(string id, ProductRequest request, CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Adds or removes units atomically. Stock never goes below zero.
+    /// </summary>
+    Task<ProductDto> AdjustStockAsync(string id, StockAdjustmentRequest request, CancellationToken cancellationToken = default);
+
     Task DeleteAsync(string id, CancellationToken cancellationToken = default);
 }

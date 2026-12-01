@@ -69,7 +69,8 @@ public sealed class ProductsController : ApiControllerBase
     }
 
     /// <summary>
-    /// Replaces a product. Requires the ManageCatalog permission.
+    /// Updates a product's catalog details. The stock level is not changed here; use the
+    /// stock-adjustments endpoint. Requires the ManageCatalog permission.
     /// </summary>
     [HttpPut("{id}")]
     [PermissionAuthorize(Permissions.ManageCatalog)]
@@ -79,6 +80,19 @@ public sealed class ProductsController : ApiControllerBase
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
     public Task<ProductDto> Update(string id, ProductRequest request, CancellationToken cancellationToken) =>
         _productService.UpdateAsync(id, request, cancellationToken);
+
+    /// <summary>
+    /// Adds (positive delta) or removes (negative delta) stock atomically. Fails with 409 when the
+    /// change would take the stock below zero. Requires the ManageCatalog permission.
+    /// </summary>
+    [HttpPost("{id}/stock-adjustments")]
+    [PermissionAuthorize(Permissions.ManageCatalog)]
+    [ProducesResponseType(typeof(ProductDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ValidationProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
+    public Task<ProductDto> AdjustStock(string id, StockAdjustmentRequest request, CancellationToken cancellationToken) =>
+        _productService.AdjustStockAsync(id, request, cancellationToken);
 
     /// <summary>
     /// Deletes a product. Existing orders keep their copy of the product data.

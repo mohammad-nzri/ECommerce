@@ -78,4 +78,51 @@ public partial class AdminPanelTests : IntegrationTestBase
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         (await response.Content.ReadAsStringAsync()).Should().Contain("not allowed to use the admin panel");
     }
+
+    [SkippableFact]
+    public async Task Saving_a_product_in_the_admin_panel_keeps_the_live_stock()
+    {
+        SkipWhenMongoIsUnavailable();
+        var product = await CreateProductAsync(stock: 9, price: 12m);
+        using var client = CreateBrowser();
+        await SignInAsync(client, ApiFactory.AdminEmail, ApiFactory.AdminPassword);
+        var editUrl = $"/admin/product/edit/{product.Id}";
+
+        var edit = await client.GetStringAsync(editUrl);
+        edit.Should().Contain("9 units").And.Contain("StockAdjustment");
+
+        var token = AntiforgeryField().Match(edit).Groups[1].Value;
+        var saved = await client.PostAsync(editUrl, new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["Name"] = product.Name,
+            ["Sku"] = product.Sku,
+            ["CategoryId"] = product.CategoryId,
+            ["Price"] = "13",
+            ["StockQuantity"] = "500",
+            ["LowStockThreshold"] = "5",
+            ["Published"] = "true",
+            ["__RequestVerificationToken"] = token
+        }));
+        saved.StatusCode.Should().Be(HttpStatusCode.Redirect, await saved.Content.ReadAsStringAsync());
+        (await StockInDatabaseAsync(product.Id)).Should().Be(9);
+
+        token = await AntiforgeryTokenAsync(client, editUrl);
+        var adjusted = await client.PostAsync($"/admin/product/adjuststock/{product.Id}", new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["StockAdjustment"] = "-4",
+            ["StockAdjustmentReason"] = "Damaged in storage",
+            ["__RequestVerificationToken"] = token
+        }));
+        adjusted.StatusCode.Should().Be(HttpStatusCode.Redirect);
+        (await StockInDatabaseAsync(product.Id)).Should().Be(5);
+
+        token = await AntiforgeryTokenAsync(client, editUrl);
+        await client.PostAsync($"/admin/product/adjuststock/{product.Id}", new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["StockAdjustment"] = "-6",
+            ["__RequestVerificationToken"] = token
+        }));
+        (await StockInDatabaseAsync(product.Id)).Should().Be(5);
+        (await client.GetStringAsync(editUrl)).Should().Contain("cannot go below zero");
+    }
 }

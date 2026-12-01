@@ -128,6 +128,31 @@ public sealed class ProductController : BaseAdminController
     }
 
     [HttpPost]
+    public async Task<IActionResult> AdjustStock(string id, int? stockAdjustment, string? stockAdjustmentReason, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var product = await _productService.AdjustStockAsync(id,
+                new StockAdjustmentRequest { Delta = stockAdjustment ?? 0, Reason = stockAdjustmentReason }, cancellationToken);
+            NotifySuccess($"Stock of \"{product.Name}\" is now {product.StockQuantity}.");
+        }
+        catch (NotFoundException)
+        {
+            return NotFound();
+        }
+        catch (ValidationException)
+        {
+            NotifyError("Enter a whole number of units other than zero.");
+        }
+        catch (InsufficientStockException ex)
+        {
+            NotifyError($"Stock cannot go below zero. Only {ex.Available} unit(s) are left.");
+        }
+
+        return RedirectToAction(nameof(Edit), new { id, tab = "inventory" });
+    }
+
+    [HttpPost]
     public async Task<IActionResult> Delete(string id, CancellationToken cancellationToken)
     {
         try

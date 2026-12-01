@@ -1,13 +1,34 @@
 @model ProductModel
 <admin-field asp-for="Sku" />
-<admin-field asp-for="StockQuantity" addon="units" />
+@if (string.IsNullOrEmpty(Model.Id))
+{
+    <admin-field asp-for="StockQuantity" addon="units" />
+}
+else
+{
+    <input type="hidden" asp-for="StockQuantity" />
+    <div class="row mb-3 admin-field">
+        <label class="col-md-3 col-form-label" for="StockAdjustment">Stock quantity</label>
+        <div class="col-md-9">
+            <div class="d-flex flex-wrap align-items-center gap-2">
+                <span class="badge text-bg-light border fs-6" id="current-stock">@Model.StockQuantity units</span>
+                <div class="input-group" style="max-width: 22rem">
+                    <input type="number" class="form-control" id="StockAdjustment" name="StockAdjustment" step="1" placeholder="+20 or -2" />
+                    <input type="text" class="form-control" name="StockAdjustmentReason" maxlength="200" placeholder="Reason (optional)" />
+                    <button type="submit" class="btn btn-outline-primary" formaction="@Url.Action("AdjustStock", new { id = Model.Id })" formnovalidate>Adjust</button>
+                </div>
+            </div>
+            <div class="form-text">Enter the number of units to add or remove. Saving the product never changes the stock level.</div>
+        </div>
+    </div>
+}
 <admin-field asp-for="LowStockThreshold" addon="units" />
 <div class="row">
     <div class="col-md-9 offset-md-3">
         <div class="alert alert-light border small mb-0">
             <i class="bi bi-info-circle"></i>
             Stock is reserved atomically when an order is placed and returned when an order is cancelled.
-            Editing the quantity here overwrites the current value.
+            Adjustments are applied relative to the live value, so they never undo those changes.
         </div>
     </div>
 </div>

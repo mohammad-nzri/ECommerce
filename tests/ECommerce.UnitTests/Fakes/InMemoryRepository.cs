@@ -122,6 +122,26 @@ public class InMemoryRepository<T> : IRepository<T> where T : BaseEntity
         }
     }
 
+    /// <summary>
+    /// Applies <paramref name="mutate"/> to the stored copy under the repository lock, like a
+    /// single-document atomic update. The mutation returns false to leave the document unchanged.
+    /// </summary>
+    protected T? Mutate(string id, Func<T, bool> mutate)
+    {
+        lock (_sync)
+        {
+            if (!_documents.TryGetValue(id, out var json))
+                return null;
+
+            var document = Deserialize(json);
+            if (!mutate(document))
+                return null;
+
+            _documents[id] = Serialize(document);
+            return document;
+        }
+    }
+
     private static string Serialize(T entity) => JsonSerializer.Serialize(entity, JsonOptions);
 
     private static T Deserialize(string json) => JsonSerializer.Deserialize<T>(json, JsonOptions)!;
