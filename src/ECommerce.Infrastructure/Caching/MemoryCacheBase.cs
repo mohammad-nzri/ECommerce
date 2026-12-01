@@ -12,6 +12,11 @@ namespace ECommerce.Infrastructure.Caching;
 /// Uses a private <see cref="MemoryCache"/> with a size limit (each entry counts as 1) rather than the
 /// shared <see cref="IMemoryCache"/>, so other libraries are not forced to supply entry sizes.
 /// Expiration is always absolute: an entry that is read constantly still expires on time.
+/// <para>
+/// Every invalidation bumps a generation counter. A value loaded by <see cref="GetAsync{T}"/> is only
+/// stored when no invalidation happened while it was being loaded, so a slow read that started before
+/// an update can never put the old value back after the update removed it.
+/// </para>
 /// </remarks>
 public sealed class MemoryCacheBase : ICacheBase, IDisposable
 {
@@ -19,6 +24,7 @@ public sealed class MemoryCacheBase : ICacheBase, IDisposable
     private readonly CacheOptions _options;
     private readonly ConcurrentDictionary<string, byte> _keys = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _locks = new(StringComparer.Ordinal);
+    private long _generation;
 
     public MemoryCacheBase(IOptions<CacheOptions> options)
     {
@@ -47,8 +53,10 @@ public sealed class MemoryCacheBase : ICacheBase, IDisposable
             if (_cache.TryGetValue(key, out cached))
                 return cached!;
 
+            var generation = Interlocked.Read(ref _generation);
             var value = await acquire();
-            Store(key, value, cacheMinutes);
+            if (Interlocked.Read(ref _generation) == generation)
+                Store(key, value, cacheMinutes);
             return value;
         }
         finally
@@ -66,6 +74,7 @@ public sealed class MemoryCacheBase : ICacheBase, IDisposable
 
     public Task RemoveAsync(string key)
     {
+        Interlocked.Increment(ref _generation);
         _cache.Remove(key);
         _keys.TryRemove(key, out _);
         return Task.CompletedTask;
@@ -73,6 +82,7 @@ public sealed class MemoryCacheBase : ICacheBase, IDisposable
 
     public Task RemoveByPrefixAsync(string prefix)
     {
+        Interlocked.Increment(ref _generation);
         foreach (var key in _keys.Keys.Where(k => k.StartsWith(prefix, StringComparison.Ordinal)).ToList())
         {
             _cache.Remove(key);
@@ -84,6 +94,7 @@ public sealed class MemoryCacheBase : ICacheBase, IDisposable
 
     public Task ClearAsync()
     {
+        Interlocked.Increment(ref _generation);
         _cache.Compact(1.0);
         _keys.Clear();
         return Task.CompletedTask;

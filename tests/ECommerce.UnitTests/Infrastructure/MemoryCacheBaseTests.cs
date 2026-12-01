@@ -36,6 +36,44 @@ public sealed class MemoryCacheBaseTests : IDisposable
     }
 
     [Fact]
+    public async Task A_value_loaded_before_an_invalidation_is_not_cached()
+    {
+        var release = new TaskCompletionSource();
+        var loads = 0;
+        async Task<string> SlowStaleLoad()
+        {
+            Interlocked.Increment(ref loads);
+            await release.Task;
+            return "old price";
+        }
+
+        var slow = _cache.GetAsync("product:1", SlowStaleLoad);
+        await _cache.RemoveAsync("product:1"); // the product was updated while the slow read was running
+        release.SetResult();
+        (await slow).Should().Be("old price");
+
+        var next = await _cache.GetAsync("product:1", () => Task.FromResult("new price"));
+
+        next.Should().Be("new price", "a load that started before the invalidation must not overwrite it");
+    }
+
+    [Fact]
+    public async Task A_prefix_invalidation_during_a_load_also_discards_it()
+    {
+        var release = new TaskCompletionSource();
+        var slow = _cache.GetAsync("settings:store", async () =>
+        {
+            await release.Task;
+            return 1;
+        });
+        await _cache.RemoveByPrefixAsync("settings:");
+        release.SetResult();
+        await slow;
+
+        (await _cache.GetAsync("settings:store", () => Task.FromResult(2))).Should().Be(2);
+    }
+
+    [Fact]
     public async Task RemoveByPrefix_only_removes_matching_keys()
     {
         await _cache.SetAsync("catalog.product.1", 1);
