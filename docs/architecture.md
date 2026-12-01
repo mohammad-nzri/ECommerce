@@ -4,11 +4,26 @@ Short notes on decisions that are not obvious from the code.
 
 ## Why modules instead of one big `Program.cs`
 
-Every project registers itself through `IStartupApplication`. The host only calls
-`AddApplicationModules()` and `UseApplicationModules()`. Modules are ordered by `Priority`, so
-infrastructure is registered before the services that depend on it, and the API pipeline (which maps
-endpoints) runs last. A plugin assembly named `ECommerce.*.dll` dropped next to the host is picked up
-the same way.
+Every project registers itself through `IStartupApplication`, and `Program.cs` lists the modules.
+Modules are ordered by `Priority`, so infrastructure is registered before the services that depend on
+it, and the API pipeline (which maps endpoints) runs last. The list is explicit on purpose: an earlier
+version scanned the output folder for `ECommerce.*.dll`, which made the set of loaded modules depend on
+what happened to be deployed.
+
+## Design choices a reviewer may question
+
+- **A small custom mediator.** It carries the order commands (place, cancel, change status), where a
+  handler per use case keeps the checkout logic in one place, and the domain events that drive cache
+  invalidation across the catalog, settings and permissions. Catalog and cart reads stay in plain
+  services because they have no cross-cutting behaviour. MediatR would do the same job; the in-house
+  version is under 200 lines and has no licence or version constraints.
+- **Permission records in the database.** Roles are fixed (`Admin`, `Customer`), but the mapping from
+  role to permission is stored and synchronised by a migration, so the authorization policy, the admin
+  settings page and the cache use one source. There is no editing UI yet; until there is, the records
+  are effectively configuration.
+- **Admin tab providers.** Only the product *Sales* tab uses `IAdminTabProvider` today. It shows how a
+  feature in another project adds a tab without the product form knowing about it; for a single tab a
+  partial view would be enough.
 
 ## Request flow for placing an order
 

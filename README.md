@@ -102,11 +102,10 @@ flowchart LR
     Infra --> Mongo[(MongoDB)]
 ```
 
-**Startup modules.** Each project exposes an `IStartupApplication` with a `Priority`. At start-up the
-`ModuleLoader` finds every `ECommerce.*.dll` next to the executable, orders the modules and lets each
-one register its services; modules that also implement `IStartupPipeline` add middleware and
-endpoints. `Program.cs` is a few lines long and adding a module (for example a payment plugin) does
-not require touching it.
+**Startup modules.** Each project exposes an `IStartupApplication` with a `Priority`. `Program.cs`
+lists the modules; the `ModuleLoader` orders them by priority and lets each one register its services,
+and modules that also implement `IStartupPipeline` add middleware and endpoints. Adding a module (for
+example a payment integration) means writing its startup class and adding one line to `Program.cs`.
 
 | Module | Priority | Responsibility |
 | --- | --- | --- |
@@ -410,7 +409,7 @@ message from a single line:
 1. Create `Views/Product/_CreateOrUpdate.TabShipping.cshtml` with `@model ProductModel`.
 2. Add `<tab id="shipping" title="Shipping" partial="_CreateOrUpdate.TabShipping" />` to the strip.
 
-Or, from another assembly, implement `IAdminTabProvider` and register it in that assembly's startup
+Or, from another project, implement `IAdminTabProvider` and register it in that project's startup
 module.
 
 ## Settings, permissions and caching

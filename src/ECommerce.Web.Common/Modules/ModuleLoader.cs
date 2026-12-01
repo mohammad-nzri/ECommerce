@@ -1,4 +1,3 @@
-using System.Reflection;
 using ECommerce.SharedKernel.Modules;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
@@ -7,21 +6,20 @@ using Microsoft.Extensions.Logging;
 namespace ECommerce.Web.Common.Modules;
 
 /// <summary>
-/// Finds every <see cref="IStartupApplication"/> in the application's own assemblies and runs them in
-/// priority order. Adding a layer or a plugin assembly to the output folder is enough to plug it in.
+/// Runs the given <see cref="IStartupApplication"/> modules in priority order. The host lists its
+/// modules explicitly, so what is loaded is visible in <c>Program.cs</c> and does not depend on which
+/// assemblies happen to sit in the output folder.
 /// </summary>
 public static class ModuleLoader
 {
-    private const string AssemblyPrefix = "ECommerce.";
-
-    public static WebApplicationBuilder AddApplicationModules(this WebApplicationBuilder builder)
+    public static WebApplicationBuilder AddApplicationModules(this WebApplicationBuilder builder, params IStartupApplication[] modules)
     {
-        var modules = DiscoverModules();
+        var ordered = Order(modules);
 
-        foreach (var module in modules)
+        foreach (var module in ordered)
             module.ConfigureServices(builder.Services, builder.Configuration);
 
-        builder.Services.AddSingleton(new LoadedModules(modules));
+        builder.Services.AddSingleton(new LoadedModules(ordered));
         return builder;
     }
 
@@ -40,56 +38,17 @@ public static class ModuleLoader
         return app;
     }
 
-    internal static IReadOnlyList<IStartupApplication> DiscoverModules()
+    internal static IReadOnlyList<IStartupApplication> Order(IEnumerable<IStartupApplication> modules)
     {
-        return LoadApplicationAssemblies()
-            .SelectMany(GetLoadableTypes)
-            .Where(t => t is { IsClass: true, IsAbstract: false } && typeof(IStartupApplication).IsAssignableFrom(t))
-            .Where(t => t.GetConstructor(Type.EmptyTypes) is not null)
-            .Select(t => (IStartupApplication)Activator.CreateInstance(t)!)
+        var list = modules.ToList();
+        var duplicate = list.GroupBy(m => m.GetType()).FirstOrDefault(g => g.Count() > 1);
+        if (duplicate is not null)
+            throw new InvalidOperationException($"Module {duplicate.Key.Name} is registered more than once.");
+
+        return list
             .OrderBy(m => m.Priority)
             .ThenBy(m => m.GetType().FullName, StringComparer.Ordinal)
             .ToList();
-    }
-
-    private static IEnumerable<Assembly> LoadApplicationAssemblies()
-    {
-        var loaded = AppDomain.CurrentDomain.GetAssemblies()
-            .Where(a => a.GetName().Name?.StartsWith(AssemblyPrefix, StringComparison.Ordinal) == true)
-            .ToDictionary(a => a.GetName().Name!, StringComparer.OrdinalIgnoreCase);
-
-        // Referenced assemblies are loaded lazily, so pick up the ones that haven't been touched yet.
-        foreach (var path in Directory.EnumerateFiles(AppContext.BaseDirectory, AssemblyPrefix + "*.dll"))
-        {
-            var name = Path.GetFileNameWithoutExtension(path);
-            if (loaded.ContainsKey(name) || name.EndsWith("Tests", StringComparison.OrdinalIgnoreCase))
-                continue;
-
-            try
-            {
-                loaded[name] = Assembly.Load(new AssemblyName(name));
-            }
-            catch (FileLoadException)
-            {
-            }
-            catch (BadImageFormatException)
-            {
-            }
-        }
-
-        return loaded.Values;
-    }
-
-    private static IEnumerable<Type> GetLoadableTypes(Assembly assembly)
-    {
-        try
-        {
-            return assembly.GetTypes();
-        }
-        catch (ReflectionTypeLoadException ex)
-        {
-            return ex.Types.Where(t => t is not null)!;
-        }
     }
 
     private sealed record LoadedModules(IReadOnlyList<IStartupApplication> Items);

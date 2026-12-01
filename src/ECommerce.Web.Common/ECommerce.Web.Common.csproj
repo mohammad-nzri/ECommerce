@@ -5,4 +5,7 @@
   <ItemGroup>
     <ProjectReference Include="..\ECommerce.Application\ECommerce.Application.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="ECommerce.UnitTests" />
+  </ItemGroup>
 </Project>

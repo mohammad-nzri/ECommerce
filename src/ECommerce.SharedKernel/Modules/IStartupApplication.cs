@@ -4,7 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 namespace ECommerce.SharedKernel.Modules;
 
 /// <summary>
-/// A unit of service registration discovered at boot. Every layer ships one, so the host
+/// A unit of service registration. Every layer ships one and the host lists them, so the host
 /// does not need to know what each layer registers.
 /// </summary>
 public interface IStartupApplication
