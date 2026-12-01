@@ -16,7 +16,7 @@ Requirements: .NET 8 SDK and a MongoDB 6+ server on `localhost:27017` (a single-
 best; a standalone server also works, see [Getting started](#getting-started)).
 
 ```bash
-git clone <this repository> ECommerce && cd ECommerce
+git clone https://github.com/mohammad-nzri/ECommerce.git && cd ECommerce
 dotnet run --project src/ECommerce.API --launch-profile http
 ```
 
@@ -196,7 +196,7 @@ reverse proxy in front of it before exposing it (see [Before going live](#before
 Requirements: .NET 8 SDK and MongoDB 6 or newer, preferably as a replica set.
 
 ```bash
-git clone <your fork url> ECommerce
+git clone https://github.com/mohammad-nzri/ECommerce.git
 cd ECommerce
 
 # MongoDB as a single-node replica set, with Docker:
