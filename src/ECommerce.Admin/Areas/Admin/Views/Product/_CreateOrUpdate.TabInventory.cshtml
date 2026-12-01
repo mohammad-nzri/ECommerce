@@ -12,7 +12,7 @@ else
         <div class="col-md-9">
             <div class="d-flex flex-wrap align-items-center gap-2">
                 <span class="badge text-bg-light border fs-6" id="current-stock">@Model.StockQuantity units</span>
-                <div class="input-group" style="max-width: 22rem">
+                <div class="input-group" style="max-width: 30rem">
                     <input type="number" class="form-control" id="StockAdjustment" name="StockAdjustment" step="1" placeholder="+20 or -2" />
                     <input type="text" class="form-control" name="StockAdjustmentReason" maxlength="200" placeholder="Reason (optional)" />
                     <button type="submit" class="btn btn-outline-primary" formaction="@Url.Action("AdjustStock", new { id = Model.Id })" formnovalidate>Adjust</button>

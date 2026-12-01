@@ -37,18 +37,20 @@ from tab strips whose tabs are separate Razor partials.
 **Storefront API**
 
 - Registration and login with JWT access tokens and rotating refresh tokens. Refresh tokens are stored
-  hashed; reusing a rotated token revokes its whole family.
-- Account lockout after repeated failed logins, password policy and registration switch, all editable
-  from the admin panel.
+  hashed in their own collection; reusing a rotated token revokes its whole family.
+- Account lockout after repeated failed logins (counted atomically), password policy and registration
+  switch, all editable from the admin panel.
 - Categories and products with search, category and price filters, in-stock filter, sorting and
   paging.
 - Server-side cart that always shows current prices and flags lines that are no longer available.
 - Checkout with an `Idempotency-Key` header, price snapshot on every order line, atomic stock
   reservation and flat-rate / free shipping rules.
+- Stock changes only through orders, cancellations and explicit relative adjustments, so editing a
+  product can never undo a reservation.
 - Order history, customer cancellation within a configurable window, and staff status changes through
   an explicit state machine. Cancelling returns stock exactly once.
 - RFC 7807 problem responses with stable error codes, correlation ids, structured logging and a rate
-  limit on the auth endpoints.
+  limit on the auth endpoints and the admin login form.
 - Swagger UI with JWT support, XML comments and request examples.
 
 **Admin panel** (`/admin`)
@@ -56,7 +58,8 @@ from tab strips whose tabs are separate Razor partials.
 - Cookie sign-in, separate from the API's bearer tokens.
 - Dashboard with revenue, orders waiting for payment or shipping, and low-stock products.
 - Category and product management; the product editor is split into *Product info*, *Inventory*,
-  *Pictures* and *SEO* tabs, plus a *Sales* tab contributed by a tab provider.
+  *Pictures* and *SEO* tabs, plus a *Sales* tab contributed by a tab provider. The *Inventory* tab
+  adjusts stock by a number of units (+20 for a delivery, -2 for breakage) instead of overwriting it.
 - Order list by status, order details with items and status history, status actions.
 - Store settings in four tabs (*General*, *Catalog*, *Orders*, *Security*) that take effect without a
   restart.
@@ -145,6 +148,8 @@ ECommerce.sln
 │   └── screenshots/
 ├── Dockerfile
 ├── docker-compose.yml
+├── .env.example                     values docker compose needs (copy to .env)
+├── THIRD-PARTY-NOTICES.md
 └── .github/workflows/ci.yml
 ```
 
@@ -153,46 +158,67 @@ ECommerce.sln
 ### Option 1: Docker Compose
 
 ```bash
+cp .env.example .env      # then fill in JWT_SIGNING_KEY, ADMIN_PASSWORD and CUSTOMER_PASSWORD
 docker compose up --build
 ```
 
+Compose refuses to start until the required values are set; there are no built-in fallback secrets.
+Generate a signing key with `openssl rand -base64 48`.
+
 | URL | |
 | --- | --- |
-| http://localhost:8080/swagger | Swagger UI |
 | http://localhost:8080/admin | Admin panel |
 | http://localhost:8080/health | Health check |
+| http://localhost:8080/swagger | Swagger UI, only with `SWAGGER_ENABLED=true` in `.env` |
 
 Compose starts MongoDB as a single-node replica set (so transactions are available), waits until it
-is healthy, then starts the API with demo data. Set `JWT_SIGNING_KEY`, `ADMIN_EMAIL` and
-`ADMIN_PASSWORD` in your shell or an `.env` file to override the defaults.
+is healthy, then starts the API in the `Production` environment with the sample catalog. MongoDB runs
+**without authentication**; its port is published on `127.0.0.1` only, so it is reachable from your
+machine but not from the network. The API itself is plain HTTP on port 8080: put a TLS-terminating
+reverse proxy in front of it before exposing it (see [Before going live](#before-going-live)).
 
 ### Option 2: Run locally
 
-Requirements: .NET 8 SDK and MongoDB 6 or newer.
+Requirements: .NET 8 SDK and MongoDB 6 or newer, preferably as a replica set.
 
 ```bash
-# MongoDB as a single-node replica set (recommended)
-docker run -d --name ecommerce-mongo -p 27017:27017 mongo:7.0 --replSet rs0
+git clone <your fork url> ECommerce
+cd ECommerce
+
+# MongoDB as a single-node replica set, with Docker:
+docker run -d --name ecommerce-mongo -p 127.0.0.1:27017:27017 mongo:7.0 --replSet rs0
 docker exec ecommerce-mongo mongosh --quiet --eval "rs.initiate()"
 
-dotnet run --project src/ECommerce.API
+dotnet run --project src/ECommerce.API --launch-profile http
 ```
 
-The `Development` environment ships with a signing key, Swagger enabled and demo data, so the API is
-usable right away at https://localhost:5001/swagger and https://localhost:5001/admin.
+Then open http://localhost:5000/swagger and http://localhost:5000/admin.
+
+Without Docker, install MongoDB Community Server, add `replication: { replSetName: rs0 }` to its
+config file (or start `mongod --replSet rs0`) and run `rs.initiate()` once in `mongosh`.
+
+- The `http` profile needs no certificate. To use the `https` profile
+  (https://localhost:5001), trust the ASP.NET Core development certificate once with
+  `dotnet dev-certs https --trust`, then run with `--launch-profile https`.
+- The `Development` environment has Swagger enabled and seeds demo data. No signing key is stored in
+  the repository: when `Jwt:SigningKey` is empty, Development generates a random key at start-up, so
+  issued tokens stop working when the app restarts. Set a stable key for local work with
+  `dotnet user-secrets set "Jwt:SigningKey" "<32+ characters>" --project src/ECommerce.API`.
+  Every other environment refuses to start without a key.
 
 A standalone MongoDB (no replica set) also works. The application detects that transactions are not
 available and falls back to compensating writes: if an order cannot be completed, stock that was
 already reserved is released.
 
-### Demo accounts (Development and Compose)
+### Demo accounts (Development)
 
 | Role | Email | Password |
 | --- | --- | --- |
 | Admin | `admin@shop.local` | `Admin123!` |
 | Customer | `customer@shop.local` | `Customer123!` |
 
-Demo data contains 4 categories and 12 products. Seeding only runs against an empty database.
+With Compose the same emails are used, with the passwords you put in `.env`. Demo data contains 4
+categories and 12 products. Seeding only runs against an empty database.
 
 ## Configuration
 
@@ -204,7 +230,7 @@ All values can be set in `appsettings.json`, user secrets or environment variabl
 | `Mongo:ConnectionString` | `mongodb://localhost:27017/?directConnection=true` | |
 | `Mongo:Database` | `ecommerce` | |
 | `Mongo:UseTransactions` | `true` | Used only when the server is a replica set |
-| `Jwt:SigningKey` | *(empty)* | **Required outside Development**, at least 32 characters |
+| `Jwt:SigningKey` | *(empty)* | **Required outside Development**, at least 32 characters. Development uses a random per-process key when empty |
 | `Jwt:Issuer` / `Jwt:Audience` | `ECommerce` / `ECommerce.Clients` | |
 | `Jwt:AccessTokenMinutes` | `15` | Refresh token lifetime is a store setting |
 | `Cache:DefaultCacheMinutes` | `60` | |
@@ -212,7 +238,8 @@ All values can be set in `appsettings.json`, user secrets or environment variabl
 | `Seed:InitializeDatabase` | `true` | Run migrations and seeding on start-up |
 | `Seed:SampleData` | `false` | Demo categories, products and customer |
 | `Seed:AdminEmail` / `Seed:AdminPassword` | *(empty)* | Creates the first admin if no admin exists |
-| `RateLimiting:AuthPermitLimit` | `20` | Requests per minute per client on `/api/auth/*` |
+| `RateLimiting:AuthPermitLimit` | `20` | Requests per minute per client IP on `/api/auth/*` and the admin login form |
+| `ReverseProxy:Enabled` | `false` | Trust `X-Forwarded-For` / `X-Forwarded-Proto`. Only enable behind a proxy you control |
 | `Swagger:Enabled` | `false` | Always on in Development |
 
 Business rules (currency, page sizes, shipping, cancellation window, password policy, lockout...) are
@@ -233,7 +260,8 @@ Business rules (currency, page sizes, shipping, cancellation window, password po
 | POST / PUT / DELETE | `/api/categories[/{id}]` | `ManageCatalog` | |
 | GET | `/api/products` | anonymous | `search`, `categoryId`, `minPrice`, `maxPrice`, `inStock`, `sortBy` (`name`, `price`, `newest`, `stock`), `sortDirection`, `page`, `pageSize` |
 | GET | `/api/products/{id}` | anonymous | |
-| POST / PUT / DELETE | `/api/products[/{id}]` | `ManageCatalog` | |
+| POST / PUT / DELETE | `/api/products[/{id}]` | `ManageCatalog` | `stockQuantity` sets the initial stock on create; updates ignore it |
+| POST | `/api/products/{id}/stock-adjustments` | `ManageCatalog` | `{ "delta": 20, "reason": "..." }`, applied atomically, never below zero (`409 insufficient_stock`) |
 | GET | `/api/cart` | `PlaceOrders` | Cart with current prices, shipping and warnings |
 | POST | `/api/cart/items` | `PlaceOrders` | Add a product |
 | PUT / DELETE | `/api/cart/items/{productId}` | `PlaceOrders` | Change quantity / remove |
@@ -246,6 +274,9 @@ Business rules (currency, page sizes, shipping, cancellation window, password po
 | GET | `/health` | anonymous | MongoDB health check |
 
 Every response carries an `X-Correlation-Id` header; send your own to trace a request across services.
+
+List endpoints accept `page` from 1 to 10 000. Cart quantities are limited to 1–1000 per line (and to
+the store's *max quantity per item* setting), and an order must have a total above zero.
 
 ## Orders: idempotency, stock and status
 
@@ -273,6 +304,12 @@ updateOne({ _id: productId, stockQuantity: { $gte: qty } }, { $inc: { stockQuant
 If the filter does not match, there is not enough stock and the request fails with `409` and code
 `insufficient_stock`. Two customers can never buy the last unit twice; the integration tests fire
 concurrent orders for a product with one unit and expect exactly one success.
+
+Nothing else writes the stock level directly. Product updates (`PUT /api/products/{id}` and the admin
+editor) `$set` only the catalog fields, and staff change stock with a relative adjustment
+(`POST /api/products/{id}/stock-adjustments`, or *Adjust* on the *Inventory* tab), which is the same
+kind of guarded `$inc`. An integration test runs 30 orders while the product is being edited with a
+stale stock value and checks that exactly 30 units are gone.
 
 On a replica set the reservations, the order insert and the cart reset run in one transaction. On a
 standalone server, lines that were already reserved are released if a later step fails.
@@ -405,6 +442,7 @@ On start-up (`Seed:InitializeDatabase`) the application:
 | 1.0.0 | Collections and indexes (unique email, SKU, slugs, `userId + idempotencyKey`, ...) |
 | 1.1.0 | Order status index for the admin order list |
 | 1.2.0 | Default permission records |
+| 1.3.0 | `refresh_tokens` collection with unique and TTL indexes; tokens stored on user documents are dropped (signed-in API clients log in once more) |
 
 To add a migration, implement `IMigration` with the next version; it is discovered automatically.
 
@@ -432,7 +470,7 @@ Errors are returned as `application/problem+json` with a stable `code` and the `
 | Status | When |
 | --- | --- |
 | 400 | Validation errors (`errors` dictionary), missing `Idempotency-Key`, malformed JSON |
-| 401 | Missing or invalid token, wrong credentials, locked account, refresh token reuse |
+| 401 | Missing or invalid token, wrong credentials, locked account (only reported when the password is correct), refresh token reuse |
 | 403 | Missing permission, or registration is disabled |
 | 404 | Unknown resource or route; also returned for orders that belong to another customer |
 | 409 | Duplicate email / SKU / slug, insufficient stock, idempotency key reuse, concurrent update |
@@ -456,16 +494,22 @@ stock release on failure, refresh token rotation and reuse detection, lockout).
 1. `ECOMMERCE_TEST_MONGO` environment variable, e.g.
    `mongodb://localhost:27017/?directConnection=true`
 2. A `mongo:7.0` replica-set container started with Testcontainers (requires Docker)
-3. Otherwise the tests are reported as **skipped**, not failed
+3. Otherwise:
+   - **locally, the integration tests are skipped**. `dotnet test` still reports success, so a
+     green run without MongoDB or Docker has *not* exercised the database;
+   - **with `ECOMMERCE_REQUIRE_MONGO=1` or `CI=true` they fail instead.** The CI workflow sets both, and
+     there `Server_supports_transactions` also fails unless the server is a replica set.
 
-They cover the auth flow and token handling, admin and API authorization, catalog permissions,
-checkout and idempotent replay, parallel orders and parallel same-key requests, failures in the
-middle of checkout, cache invalidation, and the admin sign-in and tabbed pages. The checkout
-consistency tests run twice, once with transactions and once without, so both code paths stay
-covered.
+They cover the auth flow and token handling (including races between login, refresh and logout and
+parallel wrong passwords), admin and API authorization, ownership checks, CSRF protection, catalog
+permissions, stock adjustments, checkout and idempotent replay, parallel orders and parallel same-key
+requests, product edits during checkout, failures in the middle of checkout, input bounds, cache
+invalidation, and the admin sign-in and tabbed pages. The checkout consistency tests run twice, once
+with transactions and once without, so both code paths stay covered.
 
 ```powershell
 $env:ECOMMERCE_TEST_MONGO = "mongodb://localhost:27017/?directConnection=true"
+$env:ECOMMERCE_REQUIRE_MONGO = "1"   # optional: fail instead of skip if MongoDB is unreachable
 dotnet test
 ```
 
@@ -489,24 +533,44 @@ each point.
 
 | Area | How it is handled | Tests |
 | --- | --- | --- |
-| Refresh tokens | 48 random bytes, only the SHA-256 hash is stored. Rotated on every use; the rotation is a conditional write, so two parallel refreshes with the same token cannot both succeed. Presenting a rotated or revoked token revokes the whole token family. Expiry is enforced; logout revokes. | `SecurityTests`, `AuthServiceTests` |
-| Passwords | BCrypt (SHA-384 pre-hash, work factor 12, per-hash salt). Older hashes with a lower work factor are upgraded on the next successful login. Lockout after repeated failures. | `PasswordHashingTests`, `SecurityTests`, `AuthServiceTests` |
-| Access tokens | HMAC-SHA256 only (`alg` pinned), issuer, audience, lifetime and signature validated, 30 s clock skew. | `SecurityTests.Tampered_access_token_is_rejected` |
-| Admin authorization | Every admin controller derives from `BaseAdminController`: admin cookie scheme + `AccessAdminPanel`, plus a section permission (`ManageCatalog`, `ManageOrders`, `ManageSettings`). Bearer tokens are not accepted by admin pages. The signed-in user is re-checked on every admin request, so disabling an account or removing its permission ends the session immediately. All admin POSTs require an antiforgery token. | `AuthorizationCoverageTests`, `SecurityTests`, `AdminPanelTests` |
-| API authorization | Every non-GET API action requires authentication or a permission, apart from register/login/refresh/logout. A reflection test fails the build when a new action is added without it. | `AuthorizationCoverageTests` |
-| Overselling | One guarded `$inc` per line with `stockQuantity >= qty` in the filter. Stock can never go negative and the sum sold always equals the stock taken. | `ConsistencyTests` (8 buyers for 1 unit; 10 buyers with mixed quantities for 7 units) |
+| Refresh tokens | 48 random bytes, only the SHA-256 hash is stored, one document per token. Rotation, logout and family revocation are single atomic updates, so parallel refreshes cannot both succeed and a login at the same moment cannot revive a rotated token. Presenting a rotated or revoked token revokes the whole family. Expired tokens are removed by a TTL index. | `SecurityTests`, `AuthServiceTests` |
+| Passwords and sign-in | BCrypt (SHA-384 pre-hash, work factor 12, per-hash salt); older hashes are upgraded on the next successful login. The failure counter is an atomic `$inc`, so parallel guesses all count towards the lockout. Unknown emails are checked against a dummy hash (measured: about 255 ms for both known and unknown emails). The admin login form shares the API's per-IP auth rate limit. | `PasswordHashingTests`, `SecurityTests`, `AuthServiceTests` |
+| Access tokens | HMAC-SHA256 only (`alg` pinned), issuer, audience, lifetime and signature validated, 30 s clock skew. No signing key in the repository; every environment except Development refuses to start without one. | `SecurityTests.Tampered_access_token_is_rejected`, `JwtOptionsTests` |
+| Admin authorization | Every admin controller derives from `BaseAdminController`: admin cookie scheme + `AccessAdminPanel`, plus a section permission (`ManageCatalog`, `ManageOrders`, `ManageSettings`). Bearer tokens are not accepted by admin pages. The signed-in user is re-checked on every admin request, so disabling an account or removing its permission ends the session immediately. All admin POSTs require an antiforgery token. | `AuthorizationCoverageTests`, `SecurityTests`, `AdminPanelTests`, `AccessControlTests` |
+| API authorization | Every non-GET API action requires authentication or a permission, apart from register/login/refresh/logout; a reflection test fails when a new action is added without it. Customers can only see, list and cancel their own orders. | `AuthorizationCoverageTests`, `AccessControlTests` |
+| Stock | One guarded `$inc` per order line with `stockQuantity >= qty` in the filter. Product edits never write the stock level; staff use relative adjustments with the same guard. Stock never goes negative and the units sold always match the stock taken, also while the product is being edited. | `ConsistencyTests` (8 buyers for 1 unit; 10 buyers for 7 units; 30 orders during 15 edits), `CatalogTests` |
+| Input bounds | Cart quantities 1–1000 per line, checked in the validators and again at checkout against stored carts; long arithmetic when lines are merged; order totals must be above zero; `page` capped at 10 000; picture URLs limited to http(s) and site paths. | `CartServiceTests`, `PlaceOrderCommandHandlerTests`, `CheckoutTests`, `AccessControlTests`, `ValidatorTests` |
 | Idempotency | Unique index on `userId + idempotencyKey` plus a request fingerprint. Parallel requests with one key produce one order; the others return it as a replay, whether they lose on the index, find the cart already emptied or find the stock already taken by the winner. | `ConsistencyTests.Parallel_requests_with_the_same_key_create_one_order`, `PlaceOrderFailureTests` |
 | Multi-step writes | On a replica set, stock reservations, order insert and cart reset run in one transaction (retried on transient errors). Without transactions, reservations are released if anything fails before the order is stored; once the order is stored it is the commit point and a failure to empty the cart is logged, not undone. Status changes use an expected-state filter, so concurrent cancellations restock once. | `ConsistencyTests` (both modes), `PlaceOrderFailureTests`, `ChangeOrderStatusCommandHandlerTests` |
-| Caching | Product, category, setting and permission caches are cleared by event handlers after inserts, updates, deletes, orders, cancellations and released stock. Settings are cached as JSON, so callers cannot change the cached copy. | `CachingTests`, `MemoryCacheBaseTests` |
+| Caching | Product, category, setting and permission caches are cleared by event handlers after inserts, updates, deletes, orders, cancellations, stock adjustments and released stock. Settings are cached as JSON, so callers cannot change the cached copy. | `CachingTests`, `MemoryCacheBaseTests` |
+
+### Known gaps
+
+- Cart writes replace the whole cart document. Two requests changing the same cart at the same moment
+  can lose one change, and two simultaneous first adds can collide on the unique `userId` index (409).
+  The order itself is never affected.
+- A duplicate-key error on the order number during checkout is reported as `409 duplicate_order`
+  rather than retried with a new number.
+- A customer cancellation checks the policy and changes the status in two steps, so a `Pending` order
+  that is marked `Paid` in between can still be cancelled by the customer.
+- The dashboard and the product *Sales* tab load whole result sets into memory; fine for a demo shop,
+  not for a large catalog.
+- No HSTS or security headers (CSP, `X-Content-Type-Options`, `X-Frame-Options`) are sent yet, and
+  data protection keys are not persisted.
 
 ### Before going live
 
-- Set `Jwt__SigningKey` to a random value of at least 32 characters and keep it out of source control.
+- Set `Jwt__SigningKey` to a random value of at least 32 characters and keep it out of source control
+  (`.env` for Compose, which git ignores).
 - Run MongoDB as a replica set (Atlas, or three nodes) so the transactional path is used; enable
   authentication and TLS and put credentials in the connection string through secrets.
-- Serve the application over HTTPS only. Behind a reverse proxy that terminates TLS, add the
-  forwarded-headers middleware (`app.UseForwardedHeaders()` with your proxy's address) so the admin
-  cookie is issued as `Secure`.
+- Serve the application over HTTPS only. Behind a reverse proxy that terminates TLS, set
+  `ReverseProxy__Enabled=true` so the forwarded scheme and client IP are used: the admin cookie is then
+  issued as `Secure` and the rate limit applies per real client. Only do this when the proxy is the
+  only way to reach the app, otherwise clients can spoof those headers.
+- Add authentication to MongoDB (the Compose file runs it without) and keep its port private.
+- Leave `SWAGGER_ENABLED` off on public deployments, and change or remove the demo customer
+  (`SEED_SAMPLE_DATA=false` skips the sample catalog and customer).
 - Persist ASP.NET Core data protection keys (shared volume, Redis or blob storage) when running more
   than one instance, otherwise admin cookies and antiforgery tokens stop working across instances.
 - The cache is in-process. With several instances, either keep cache durations short or replace
@@ -515,24 +579,38 @@ each point.
   shorten `Jwt:AccessTokenMinutes` if that window is too long.
 - Without a replica set, a crash between "order cancelled" and "stock returned" can leave stock lower
   than it should be. The replica-set setup does not have this gap.
-- Review the rate limit on `/api/auth/*` (`RateLimiting:AuthPermitLimit`) for your traffic and put the
+- Review the rate limit on `/api/auth/*` and the admin login (`RateLimiting:AuthPermitLimit`) for your traffic and put the
   API behind a gateway or WAF for wider rate limiting.
 
 ## CI and Docker
 
-`.github/workflows/ci.yml` restores, builds with warnings as errors, runs unit tests and integration
-tests against a MongoDB service container, uploads test results and builds the Docker image.
+`.github/workflows/ci.yml` restores, builds with warnings as errors, checks formatting with
+`dotnet format --verify-no-changes`, runs the unit tests, starts MongoDB as a single-node replica set
+and runs the integration tests against it with `ECOMMERCE_REQUIRE_MONGO=1` (so they fail rather than
+skip), uploads the test results and builds the Docker image.
 
 The `Dockerfile` is a multi-stage build (SDK image for restore/publish, ASP.NET runtime image to run,
 non-root user, port 8080).
 
 ## Postman
 
-Import `docs/postman/ECommerce.postman_collection.json`. Set `baseUrl` (default
-`https://localhost:5001`), then run *Auth > Login (customer)* and *Auth > Login (admin)*; the scripts
-store the tokens and the ids of the last listed product, category and order in collection variables.
-*Place order* sends a new `Idempotency-Key` each time; *Place order (fixed key, replay)* shows the
-replay behaviour.
+`docs/postman/ECommerce.postman_collection.json` is an end-to-end flow with assertions: register,
+log in as customer and admin, refresh, create and edit a category and a product, adjust stock, fill
+the cart, place an order and replay it with the same `Idempotency-Key`, check the reserved stock,
+cancel, check the returned stock, try an invalid status change, then clean up and log out.
+
+Start the API with the `http` profile and run the whole collection in order, in Postman's Collection
+Runner or with newman:
+
+```bash
+dotnet run --project src/ECommerce.API --launch-profile http
+npx newman run docs/postman/ECommerce.postman_collection.json
+```
+
+`baseUrl` defaults to `http://localhost:5000` and the credentials to the Development demo accounts.
+For Compose, override them, e.g.
+`--env-var baseUrl=http://localhost:8080 --env-var adminPassword=... --env-var customerPassword=...`.
+The run makes about seven auth requests, well inside the default limit of 20 per minute.
 
 ## Screenshots
 
@@ -554,4 +632,5 @@ More in [docs/screenshots](docs/screenshots/README.md).
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE) © Mohammad Mahdi Nazari. Third-party packages and assets are listed in
+[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

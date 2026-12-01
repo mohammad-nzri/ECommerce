@@ -29,9 +29,12 @@ the same way.
 | Risk | Protection |
 | --- | --- |
 | Overselling | Guarded `$inc` with `stockQuantity >= qty` in the filter |
+| Product edit during checkout | Product updates `$set` only catalog fields and never write `stockQuantity`; stock changes go through a guarded `$inc` adjustment |
 | Double order on retry | Unique index on `userId + idempotencyKey` plus body fingerprint |
 | Same key, parallel requests | Losers return the winner's order: on a duplicate key, on an emptied cart and on a stock failure the handler looks for the replay before giving up |
-| Same refresh token, parallel requests | Rotation is written with a filter on the token still being active; the loser is treated as reuse |
+| Same refresh token, parallel requests | Rotation is a conditional update on the token still being active; the loser is treated as reuse |
+| Login next to a refresh | Tokens live in their own collection, so a login inserts a new token and never rewrites the others |
+| Parallel wrong passwords | Failure counter is an atomic `$inc`; the lock is set from the returned value, and a successful login is conditional on the account not being locked |
 | Stale stock after a failed order | Released stock publishes `ProductStockReleasedEvent`, which clears the product cache |
 | Double restock on cancel | Status update filtered on the previous status |
 | Stale cache | Event handlers remove cache entries by prefix after writes |
@@ -45,11 +48,27 @@ never accepted by admin pages, and the admin cookie is never accepted by the API
 
 ## Refresh tokens
 
-Refresh tokens are random 48-byte values; only their SHA-256 hash is stored on the user document.
-Tokens issued from the same login share a `familyId`. Presenting a token that was already rotated
-means it was copied, so every active token in the family is revoked and the user must log in again.
-The rotation itself is a conditional replace (`refreshTokens` must still contain the presented hash
-with no `revokedOnUtc`), so of several parallel refreshes with one token at most one gets new tokens.
+Refresh tokens are random 48-byte values; only their SHA-256 hash is stored, one document per token
+in the `refresh_tokens` collection (unique index on the hash, TTL index on the expiry). Tokens issued
+from the same login share a `familyId`. Presenting a token that was already rotated means it was
+copied, so every active token in the family is revoked and the user must log in again.
+
+Every change is a single atomic update: rotation sets `revokedOnUtc` only where it is still null and
+the token has not expired, logout revokes one token, reuse revokes the family with one `updateMany`.
+On refresh the successor token is stored before the old one is retired, so if a parallel refresh won
+the race, the family revocation also catches the successor. Nothing ever rewrites the user document
+to change tokens, which is what used to let a login undo a rotation that happened at the same time.
+
+## Sign-in protection
+
+- Failed logins increment `failedLoginAttempts` with `$inc`; the request that reaches the limit sets
+  `lockoutEndUtc` with a conditional update. Parallel guesses are all counted.
+- A successful login resets the counter with an update that only matches while the account is not
+  locked, so a correct password racing the lock cannot slip through.
+- Unknown emails are verified against a dummy BCrypt hash, so response times do not reveal which
+  accounts exist. A locked account answers `account_locked` only when the password is correct; wrong
+  guesses get the same `invalid_credentials` as everyone else and do not extend the lock.
+- The API auth endpoints and the admin login form share the per-IP `auth` rate limit.
 
 ## Admin sessions
 
