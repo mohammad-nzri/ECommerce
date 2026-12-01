@@ -524,13 +524,13 @@ Errors are returned as `application/problem+json` with a stable `code` and the `
 dotnet test
 ```
 
-**Unit tests** (`tests/ECommerce.UnitTests`, 132) need nothing external. They cover the state machine,
+**Unit tests** (`tests/ECommerce.UnitTests`, 133) need nothing external. They cover the state machine,
 cancellation policy, order totals, shipping, slugs, validators, the mediator, the bounded cache, JWT
 and password hashing, and the order and auth flows through in-memory repositories (idempotent replay,
 stock release on failure, order number collisions, carts changed by a parallel request, refresh token
 rotation and reuse detection, lockout).
 
-**Integration tests** (`tests/ECommerce.IntegrationTests`, 90) host the real application with
+**Integration tests** (`tests/ECommerce.IntegrationTests`, 96) host the real application with
 `WebApplicationFactory` against a real MongoDB. MongoDB is resolved in this order:
 
 1. `ECOMMERCE_TEST_MONGO` environment variable, e.g.
