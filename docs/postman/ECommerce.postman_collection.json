@@ -2,7 +2,7 @@
   "info": {
     "_postman_id": "78b4c9bd-b2fc-40f1-b4b1-b234ec0ad7b7",
     "name": "ECommerce API",
-    "description": "Requests for the ECommerce API. Run Auth > Login (customer) and Auth > Login (admin) first; tokens are stored in collection variables.",
+    "description": "End-to-end flow for the ECommerce API. Run the whole collection in order (Collection Runner or `newman run`); every request has assertions and stores the ids and tokens the next requests need.\n\nDefaults match the Development seed data and the `http` launch profile (http://localhost:5000). Set `baseUrl` to http://localhost:8080 for docker compose and change the credentials to the values in your .env.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "auth": {
@@ -15,53 +15,42 @@
       }
     ]
   },
-  "variable": [
-    {
-      "key": "baseUrl",
-      "value": "https://localhost:5001"
-    },
-    {
-      "key": "customerEmail",
-      "value": "customer@shop.local"
-    },
-    {
-      "key": "customerPassword",
-      "value": "Customer123!"
-    },
-    {
-      "key": "adminEmail",
-      "value": "admin@shop.local"
-    },
-    {
-      "key": "adminPassword",
-      "value": "Admin123!"
-    },
-    {
-      "key": "accessToken",
-      "value": ""
-    },
-    {
-      "key": "refreshToken",
-      "value": ""
-    },
-    {
-      "key": "adminToken",
-      "value": ""
-    },
-    {
-      "key": "productId",
-      "value": ""
-    },
-    {
-      "key": "categoryId",
-      "value": ""
-    },
-    {
-      "key": "orderId",
-      "value": ""
-    }
-  ],
   "item": [
+    {
+      "name": "Health",
+      "item": [
+        {
+          "name": "Health check",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/health",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "health"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
     {
       "name": "Auth",
       "item": [
@@ -88,7 +77,7 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"email\": \"new.customer@example.com\",\n  \"password\": \"Passw0rd!\",\n  \"fullName\": \"New Customer\"\n}",
+              "raw": "{\n  \"email\": \"{{newEmail}}\",\n  \"password\": \"Passw0rd!\",\n  \"fullName\": \"New Customer\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -101,15 +90,23 @@
           },
           "event": [
             {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('newEmail', `postman.${Date.now()}@example.com`);"
+                ]
+              }
+            },
+            {
               "listen": "test",
               "script": {
                 "type": "text/javascript",
                 "exec": [
+                  "pm.test('status is 201', () => pm.response.to.have.status(201));",
                   "const body = pm.response.json();",
-                  "if (body.accessToken) {",
-                  "    pm.collectionVariables.set('accessToken', body.accessToken);",
-                  "    pm.collectionVariables.set('refreshToken', body.refreshToken);",
-                  "}"
+                  "pm.test('returns both tokens', () => { pm.expect(body.accessToken).to.be.a('string'); pm.expect(body.refreshToken).to.be.a('string'); });",
+                  "pm.test('role is Customer', () => pm.expect(body.user.role).to.eql('Customer'));"
                 ]
               }
             }
@@ -155,11 +152,11 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
                   "const body = pm.response.json();",
-                  "if (body.accessToken) {",
-                  "    pm.collectionVariables.set('accessToken', body.accessToken);",
-                  "    pm.collectionVariables.set('refreshToken', body.refreshToken);",
-                  "}"
+                  "pm.collectionVariables.set('accessToken', body.accessToken);",
+                  "pm.collectionVariables.set('refreshToken', body.refreshToken);",
+                  "pm.test('signed in as the customer', () => pm.expect(body.user.email).to.eql(pm.collectionVariables.get('customerEmail')));"
                 ]
               }
             }
@@ -205,10 +202,57 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
                   "const body = pm.response.json();",
-                  "if (body.accessToken) {",
-                  "    pm.collectionVariables.set('adminToken', body.accessToken);",
-                  "}"
+                  "pm.collectionVariables.set('adminToken', body.accessToken);",
+                  "pm.test('role is Admin', () => pm.expect(body.user.role).to.eql('Admin'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Login with a wrong password",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "login"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{newEmail}}\",\n  \"password\": \"Wrong-password-1\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 401', () => pm.response.to.have.status(401));",
+                  "pm.test('generic error code', () => pm.expect(pm.response.json().code).to.eql('invalid_credentials'));"
                 ]
               }
             }
@@ -254,11 +298,12 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
                   "const body = pm.response.json();",
-                  "if (body.accessToken) {",
-                  "    pm.collectionVariables.set('accessToken', body.accessToken);",
-                  "    pm.collectionVariables.set('refreshToken', body.refreshToken);",
-                  "}"
+                  "pm.collectionVariables.set('previousRefreshToken', pm.collectionVariables.get('refreshToken'));",
+                  "pm.test('token was rotated', () => pm.expect(body.refreshToken).to.not.eql(pm.collectionVariables.get('refreshToken')));",
+                  "pm.collectionVariables.set('accessToken', body.accessToken);",
+                  "pm.collectionVariables.set('refreshToken', body.refreshToken);"
                 ]
               }
             }
@@ -280,39 +325,19 @@
                 "me"
               ]
             }
-          }
-        },
-        {
-          "name": "Logout",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/api/auth/logout",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "api",
-                "auth",
-                "logout"
-              ]
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"refreshToken\": \"{{refreshToken}}\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('returns the signed-in user', () => pm.expect(pm.response.json().email).to.eql(pm.collectionVariables.get('customerEmail')));"
+                ]
               }
             }
-          }
+          ]
         }
       ]
     },
@@ -344,8 +369,10 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
                   "const items = pm.response.json();",
-                  "if (items.length) { pm.collectionVariables.set('categoryId', items[0].id); }"
+                  "pm.test('has seeded categories', () => pm.expect(items.length).to.be.above(0));",
+                  "pm.collectionVariables.set('categoryId', items[0].id);"
                 ]
               }
             }
@@ -370,10 +397,22 @@
             "auth": {
               "type": "noauth"
             }
-          }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('returns the requested category', () => pm.expect(pm.response.json().id).to.eql(pm.collectionVariables.get('categoryId')));"
+                ]
+              }
+            }
+          ]
         },
         {
-          "name": "Create",
+          "name": "Create (admin)",
           "request": {
             "method": "POST",
             "header": [
@@ -394,7 +433,7 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"name\": \"Garden\",\n  \"description\": \"Tools and furniture for outdoor spaces.\",\n  \"displayOrder\": 5,\n  \"published\": true\n}",
+              "raw": "{\n  \"name\": \"Postman {{runId}}\",\n  \"description\": \"Created by the Postman collection\",\n  \"displayOrder\": 99,\n  \"published\": true\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -411,10 +450,31 @@
                 }
               ]
             }
-          }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('runId', Date.now().toString());"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 201', () => pm.response.to.have.status(201));",
+                  "pm.collectionVariables.set('newCategoryId', pm.response.json().id);"
+                ]
+              }
+            }
+          ]
         },
         {
-          "name": "Update",
+          "name": "Update (admin)",
           "request": {
             "method": "PUT",
             "header": [
@@ -424,19 +484,19 @@
               }
             ],
             "url": {
-              "raw": "{{baseUrl}}/api/categories/{{categoryId}}",
+              "raw": "{{baseUrl}}/api/categories/{{newCategoryId}}",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
                 "api",
                 "categories",
-                "{{categoryId}}"
+                "{{newCategoryId}}"
               ]
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"name\": \"Electronics\",\n  \"description\": \"Phones, audio and accessories.\",\n  \"displayOrder\": 1,\n  \"published\": true\n}",
+              "raw": "{\n  \"name\": \"Postman {{runId}} renamed\",\n  \"displayOrder\": 98,\n  \"published\": true\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -453,22 +513,76 @@
                 }
               ]
             }
-          }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('name was changed', () => pm.expect(pm.response.json().name).to.include('renamed'));"
+                ]
+              }
+            }
+          ]
         },
         {
-          "name": "Delete",
+          "name": "Create as customer is forbidden",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/categories",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "categories"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Not allowed {{runId}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 403', () => pm.response.to.have.status(403));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Delete (admin)",
           "request": {
             "method": "DELETE",
             "header": [],
             "url": {
-              "raw": "{{baseUrl}}/api/categories/{{categoryId}}",
+              "raw": "{{baseUrl}}/api/categories/{{newCategoryId}}",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
                 "api",
                 "categories",
-                "{{categoryId}}"
+                "{{newCategoryId}}"
               ]
             },
             "auth": {
@@ -481,7 +595,18 @@
                 }
               ]
             }
-          }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 204', () => pm.response.to.have.status(204));"
+                ]
+              }
+            }
+          ]
         }
       ]
     },
@@ -535,68 +660,15 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "const page = pm.response.json();",
-                  "if (page.items && page.items.length) { pm.collectionVariables.set('productId', page.items[0].id); }"
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('returns a page', () => pm.expect(pm.response.json().items).to.be.an('array'));"
                 ]
               }
             }
           ]
         },
         {
-          "name": "List all",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/api/products",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "api",
-                "products"
-              ]
-            },
-            "auth": {
-              "type": "noauth"
-            }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "const page = pm.response.json();",
-                  "if (page.items && page.items.length) { pm.collectionVariables.set('productId', page.items[0].id); }"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Get by id",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/api/products/{{productId}}",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "api",
-                "products",
-                "{{productId}}"
-              ]
-            },
-            "auth": {
-              "type": "noauth"
-            }
-          }
-        },
-        {
-          "name": "Create",
+          "name": "Create (admin)",
           "request": {
             "method": "POST",
             "header": [
@@ -617,7 +689,7 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"name\": \"Ceramic Pour-Over Set\",\n  \"sku\": \"KIT-POUR-01\",\n  \"categoryId\": \"{{categoryId}}\",\n  \"shortDescription\": \"Dripper, carafe and two cups.\",\n  \"price\": 39.9,\n  \"oldPrice\": 49.9,\n  \"stockQuantity\": 25,\n  \"lowStockThreshold\": 5,\n  \"published\": true,\n  \"pictures\": [\n    {\n      \"url\": \"https://picsum.photos/seed/pourover/800/800\",\n      \"altText\": \"Pour-over set\",\n      \"displayOrder\": 0\n    }\n  ],\n  \"tags\": [\n    \"coffee\",\n    \"kitchen\"\n  ]\n}",
+              "raw": "{\n  \"name\": \"Postman Desk Lamp {{runId}}\",\n  \"sku\": \"PM-{{runId}}\",\n  \"categoryId\": \"{{categoryId}}\",\n  \"price\": 39.9,\n  \"stockQuantity\": 50,\n  \"shortDescription\": \"Created by the Postman collection\",\n  \"tags\": [\n    \"postman\"\n  ]\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -641,14 +713,50 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "if (pm.response.code === 201) { pm.collectionVariables.set('productId', pm.response.json().id); }"
+                  "pm.test('status is 201', () => pm.response.to.have.status(201));",
+                  "const body = pm.response.json();",
+                  "pm.collectionVariables.set('productId', body.id);",
+                  "pm.test('starts with 50 units', () => pm.expect(body.stockQuantity).to.eql(50));"
                 ]
               }
             }
           ]
         },
         {
-          "name": "Update",
+          "name": "Get",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/products/{{productId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "products",
+                "{{productId}}"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('price is set', () => pm.expect(pm.response.json().price).to.eql(39.9));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Update details (admin)",
           "request": {
             "method": "PUT",
             "header": [
@@ -670,7 +778,7 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"name\": \"Ceramic Pour-Over Set\",\n  \"sku\": \"KIT-POUR-01\",\n  \"categoryId\": \"{{categoryId}}\",\n  \"price\": 34.9,\n  \"stockQuantity\": 30,\n  \"published\": true\n}",
+              "raw": "{\n  \"name\": \"Postman Desk Lamp {{runId}}\",\n  \"sku\": \"PM-{{runId}}\",\n  \"categoryId\": \"{{categoryId}}\",\n  \"price\": 34.9,\n  \"stockQuantity\": 999\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -687,23 +795,52 @@
                 }
               ]
             }
-          }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test('price changed', () => pm.expect(body.price).to.eql(34.9));",
+                  "pm.test('stock is not overwritten by updates', () => pm.expect(body.stockQuantity).to.eql(50));"
+                ]
+              }
+            }
+          ]
         },
         {
-          "name": "Delete",
+          "name": "Adjust stock (admin)",
           "request": {
-            "method": "DELETE",
-            "header": [],
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
             "url": {
-              "raw": "{{baseUrl}}/api/products/{{productId}}",
+              "raw": "{{baseUrl}}/api/products/{{productId}}/stock-adjustments",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
                 "api",
                 "products",
-                "{{productId}}"
+                "{{productId}}",
+                "stock-adjustments"
               ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"delta\": 10,\n  \"reason\": \"Delivery\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
             },
             "auth": {
               "type": "bearer",
@@ -715,7 +852,74 @@
                 }
               ]
             }
-          }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('stock went up by 10', () => pm.expect(pm.response.json().stockQuantity).to.eql(60));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Adjust stock below zero is rejected",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/products/{{productId}}/stock-adjustments",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "products",
+                "{{productId}}",
+                "stock-adjustments"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"delta\": -1000\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 409', () => pm.response.to.have.status(409));",
+                  "pm.test('insufficient_stock', () => pm.expect(pm.response.json().code).to.eql('insufficient_stock'));"
+                ]
+              }
+            }
+          ]
         }
       ]
     },
@@ -723,9 +927,9 @@
       "name": "Cart",
       "item": [
         {
-          "name": "Get",
+          "name": "Clear",
           "request": {
-            "method": "GET",
+            "method": "DELETE",
             "header": [],
             "url": {
               "raw": "{{baseUrl}}/api/cart",
@@ -737,7 +941,18 @@
                 "cart"
               ]
             }
-          }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 204', () => pm.response.to.have.status(204));"
+                ]
+              }
+            }
+          ]
         },
         {
           "name": "Add item",
@@ -769,10 +984,65 @@
                 }
               }
             }
-          }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('two units in the cart', () => pm.expect(pm.response.json().totalQuantity).to.eql(2));"
+                ]
+              }
+            }
+          ]
         },
         {
-          "name": "Update item",
+          "name": "Add an absurd quantity is rejected",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/cart/items",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "cart",
+                "items"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"productId\": \"{{productId}}\",\n  \"quantity\": 2147483647\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 400', () => pm.response.to.have.status(400));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Change quantity",
           "request": {
             "method": "PUT",
             "header": [
@@ -795,38 +1065,31 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"quantity\": 1\n}",
+              "raw": "{\n  \"quantity\": 3\n}",
               "options": {
                 "raw": {
                   "language": "json"
                 }
               }
             }
-          }
-        },
-        {
-          "name": "Remove item",
-          "request": {
-            "method": "DELETE",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/api/cart/items/{{productId}}",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "api",
-                "cart",
-                "items",
-                "{{productId}}"
-              ]
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('three units in the cart', () => pm.expect(pm.response.json().totalQuantity).to.eql(3));"
+                ]
+              }
             }
-          }
+          ]
         },
         {
-          "name": "Clear",
+          "name": "Get",
           "request": {
-            "method": "DELETE",
+            "method": "GET",
             "header": [],
             "url": {
               "raw": "{{baseUrl}}/api/cart",
@@ -838,7 +1101,20 @@
                 "cart"
               ]
             }
-          }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "const cart = pm.response.json();",
+                  "pm.test('subtotal uses the current price', () => pm.expect(cart.subtotal).to.eql(104.7));"
+                ]
+              }
+            }
+          ]
         }
       ]
     },
@@ -856,7 +1132,66 @@
               },
               {
                 "key": "Idempotency-Key",
-                "value": "{{$guid}}"
+                "value": "{{orderKey}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/orders",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "orders"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"shippingAddress\": {\n    \"fullName\": \"Jane Doe\",\n    \"line1\": \"221B Baker Street\",\n    \"city\": \"London\",\n    \"postalCode\": \"NW1 6XE\",\n    \"country\": \"GB\",\n    \"phone\": \"+44 20 7224 3688\"\n  },\n  \"note\": \"Please leave the parcel with the concierge.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('orderKey', pm.variables.replaceIn('{{$guid}}'));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 201', () => pm.response.to.have.status(201));",
+                  "const order = pm.response.json();",
+                  "pm.collectionVariables.set('orderId', order.id);",
+                  "pm.test('order is pending', () => pm.expect(order.status).to.eql('Pending'));",
+                  "pm.test('total is positive', () => pm.expect(order.total).to.be.above(0));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Replay with the same key",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{orderKey}}"
               }
             ],
             "url": {
@@ -885,49 +1220,49 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "if (pm.response.code === 201 || pm.response.code === 200) { pm.collectionVariables.set('orderId', pm.response.json().id); }"
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('marked as a replay', () => pm.expect(pm.response.headers.get('Idempotent-Replayed')).to.eql('true'));",
+                  "pm.test('same order', () => pm.expect(pm.response.json().id).to.eql(pm.collectionVariables.get('orderId')));"
                 ]
               }
             }
           ]
         },
         {
-          "name": "Place order (fixed key, replay)",
+          "name": "Stock was reserved",
           "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              },
-              {
-                "key": "Idempotency-Key",
-                "value": "replay-demo-0001"
-              }
-            ],
+            "method": "GET",
+            "header": [],
             "url": {
-              "raw": "{{baseUrl}}/api/orders",
+              "raw": "{{baseUrl}}/api/products/{{productId}}",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
                 "api",
-                "orders"
+                "products",
+                "{{productId}}"
               ]
             },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"shippingAddress\": {\n    \"fullName\": \"Jane Doe\",\n    \"line1\": \"221B Baker Street\",\n    \"city\": \"London\",\n    \"postalCode\": \"NW1 6XE\",\n    \"country\": \"GB\",\n    \"phone\": \"+44 20 7224 3688\"\n  }\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('60 - 3 units left', () => pm.expect(pm.response.json().stockQuantity).to.eql(57));"
+                ]
               }
             }
-          }
+          ]
         },
         {
-          "name": "My orders",
+          "name": "List my orders",
           "request": {
             "method": "GET",
             "header": [],
@@ -951,10 +1286,22 @@
                 }
               ]
             }
-          }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('contains the new order', () => pm.expect(pm.response.json().items.map(o => o.id)).to.include(pm.collectionVariables.get('orderId')));"
+                ]
+              }
+            }
+          ]
         },
         {
-          "name": "Get by id",
+          "name": "Get order",
           "request": {
             "method": "GET",
             "header": [],
@@ -969,76 +1316,22 @@
                 "{{orderId}}"
               ]
             }
-          }
-        },
-        {
-          "name": "Cancel",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/api/orders/{{orderId}}/cancel",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "api",
-                "orders",
-                "{{orderId}}",
-                "cancel"
-              ]
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"reason\": \"Ordered the wrong size.\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('three units ordered', () => pm.expect(pm.response.json().items[0].quantity).to.eql(3));"
+                ]
               }
             }
-          }
+          ]
         },
         {
-          "name": "All orders (admin)",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/api/orders?status=Pending",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "api",
-                "orders"
-              ],
-              "query": [
-                {
-                  "key": "status",
-                  "value": "Pending"
-                }
-              ]
-            },
-            "auth": {
-              "type": "bearer",
-              "bearer": [
-                {
-                  "key": "token",
-                  "value": "{{adminToken}}",
-                  "type": "string"
-                }
-              ]
-            }
-          }
-        },
-        {
-          "name": "Change status (admin)",
+          "name": "Customers cannot change the status",
           "request": {
             "method": "PATCH",
             "header": [
@@ -1061,7 +1354,129 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"status\": \"Paid\",\n  \"note\": \"Payment captured by the provider.\"\n}",
+              "raw": "{\n  \"status\": \"Paid\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 403', () => pm.response.to.have.status(403));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Cancel (customer)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/orders/{{orderId}}/cancel",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "orders",
+                "{{orderId}}",
+                "cancel"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"Changed my mind\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('order is cancelled', () => pm.expect(pm.response.json().status).to.eql('Cancelled'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Stock was returned",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/products/{{productId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "products",
+                "{{productId}}"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('back to 60 units', () => pm.expect(pm.response.json().stockQuantity).to.eql(60));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Invalid status change (admin)",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/orders/{{orderId}}/status",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "orders",
+                "{{orderId}}",
+                "status"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"Paid\",\n  \"note\": \"too late\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -1078,33 +1493,265 @@
                 }
               ]
             }
-          }
-        }
-      ]
-    },
-    {
-      "name": "Health",
-      "item": [
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 422', () => pm.response.to.have.status(422));",
+                  "pm.test('lists the allowed next statuses', () => pm.expect(pm.response.json().allowed).to.be.an('array'));"
+                ]
+              }
+            }
+          ]
+        },
         {
-          "name": "Health",
+          "name": "Filter by status (admin)",
           "request": {
             "method": "GET",
             "header": [],
             "url": {
-              "raw": "{{baseUrl}}/health",
+              "raw": "{{baseUrl}}/api/orders?status=Cancelled",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
-                "health"
+                "api",
+                "orders"
+              ],
+              "query": [
+                {
+                  "key": "status",
+                  "value": "Cancelled"
+                }
               ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('only cancelled orders', () => pm.response.json().items.forEach(o => pm.expect(o.status).to.eql('Cancelled')));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Cleanup",
+      "item": [
+        {
+          "name": "Delete product (admin)",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/products/{{productId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "products",
+                "{{productId}}"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 204', () => pm.response.to.have.status(204));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Logout",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/logout",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "logout"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"refreshToken\": \"{{refreshToken}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 204', () => pm.response.to.have.status(204));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Refresh after logout fails",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/refresh",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "refresh"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"refreshToken\": \"{{refreshToken}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
             },
             "auth": {
               "type": "noauth"
             }
-          }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 401', () => pm.response.to.have.status(401));"
+                ]
+              }
+            }
+          ]
         }
       ]
+    }
+  ],
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:5000"
+    },
+    {
+      "key": "customerEmail",
+      "value": "customer@shop.local"
+    },
+    {
+      "key": "customerPassword",
+      "value": "Customer123!"
+    },
+    {
+      "key": "adminEmail",
+      "value": "admin@shop.local"
+    },
+    {
+      "key": "adminPassword",
+      "value": "Admin123!"
+    },
+    {
+      "key": "accessToken",
+      "value": ""
+    },
+    {
+      "key": "refreshToken",
+      "value": ""
+    },
+    {
+      "key": "adminToken",
+      "value": ""
+    },
+    {
+      "key": "previousRefreshToken",
+      "value": ""
+    },
+    {
+      "key": "newEmail",
+      "value": ""
+    },
+    {
+      "key": "runId",
+      "value": ""
+    },
+    {
+      "key": "categoryId",
+      "value": ""
+    },
+    {
+      "key": "newCategoryId",
+      "value": ""
+    },
+    {
+      "key": "productId",
+      "value": ""
+    },
+    {
+      "key": "orderId",
+      "value": ""
+    },
+    {
+      "key": "orderKey",
+      "value": ""
     }
   ]
 }
