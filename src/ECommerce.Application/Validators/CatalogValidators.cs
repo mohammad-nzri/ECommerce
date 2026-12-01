@@ -20,6 +20,23 @@ public sealed class CategoryRequestValidator : AbstractValidator<CategoryRequest
 
 public sealed class ProductRequestValidator : AbstractValidator<ProductRequest>
 {
+    /// <summary>
+    /// Pictures end up in &lt;img src&gt; on storefronts, so only web URLs and site-relative paths are
+    /// accepted: no javascript:, data: or protocol-relative (//host) URLs.
+    /// </summary>
+    internal static bool IsSafePictureUrl(string? url)
+    {
+        if (string.IsNullOrWhiteSpace(url))
+            return false;
+
+        url = url.Trim();
+        if (url.StartsWith('/'))
+            return url.Length == 1 || (url[1] != '/' && url[1] != '\\');
+
+        return Uri.TryCreate(url, UriKind.Absolute, out var uri)
+            && (uri.Scheme == Uri.UriSchemeHttps || uri.Scheme == Uri.UriSchemeHttp);
+    }
+
     public ProductRequestValidator()
     {
         RuleFor(x => x.Name).NotEmpty().MaximumLength(200);
@@ -38,8 +55,8 @@ public sealed class ProductRequestValidator : AbstractValidator<ProductRequest>
         RuleForEach(x => x.Pictures).ChildRules(picture =>
         {
             picture.RuleFor(p => p.Url).NotEmpty().MaximumLength(1000)
-                .Must(url => Uri.TryCreate(url, UriKind.Absolute, out _) || url.StartsWith('/'))
-                .WithMessage("Picture URL must be absolute or start with '/'.");
+                .Must(IsSafePictureUrl)
+                .WithMessage("Picture URL must be an http(s) URL or a path starting with '/'.");
         });
         RuleFor(x => x.MetaTitle).MaximumLength(200);
         RuleFor(x => x.MetaDescription).MaximumLength(400);

@@ -47,4 +47,28 @@ public class ValidatorTests
 
         result.Errors.Should().Contain(e => e.PropertyName == nameof(ProductRequest.Price));
     }
+
+    [Theory]
+    [InlineData("https://cdn.example.com/lamp.jpg", true)]
+    [InlineData("http://cdn.example.com/lamp.jpg", true)]
+    [InlineData("/images/lamp.jpg", true)]
+    [InlineData("javascript:alert(1)", false)]
+    [InlineData("JavaScript:alert(1)", false)]
+    [InlineData("data:image/svg+xml;base64,PHN2Zz4=", false)]
+    [InlineData("//evil.example.com/x.jpg", false)]
+    [InlineData("/\\evil.example.com/x.jpg", false)]
+    [InlineData("file:///etc/passwd", false)]
+    public void Picture_urls_must_be_web_urls_or_site_paths(string url, bool valid)
+    {
+        var result = new ProductRequestValidator().Validate(new ProductRequest
+        {
+            Name = "Lamp",
+            Sku = "L1",
+            CategoryId = "c1",
+            Price = 10m,
+            Pictures = [new ProductPictureDto { Url = url }]
+        });
+
+        result.IsValid.Should().Be(valid, string.Join("; ", result.Errors.Select(e => e.ErrorMessage)));
+    }
 }
