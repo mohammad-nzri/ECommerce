@@ -48,19 +48,21 @@ public sealed class CartService : ICartService
         await _addValidator.ValidateAndThrowAsync(request, cancellationToken);
 
         var product = await GetPurchasableProductAsync(request.ProductId, cancellationToken);
-        var cart = await LoadCartAsync(cancellationToken);
-        var item = cart.FindItem(product.Id);
-        // long arithmetic so a corrupted stored line can never wrap around.
-        var newQuantity = (long)(item?.Quantity ?? 0) + request.Quantity;
+        var cart = await ChangeCartAsync(async cart =>
+        {
+            var item = cart.FindItem(product.Id);
+            // long arithmetic so a corrupted stored line can never wrap around.
+            var newQuantity = (long)(item?.Quantity ?? 0) + request.Quantity;
 
-        await EnsureQuantityAllowedAsync(product, newQuantity, cancellationToken);
+            await EnsureQuantityAllowedAsync(product, newQuantity, cancellationToken);
 
-        if (item is null)
-            cart.Items.Add(new CartItem { ProductId = product.Id, Quantity = (int)newQuantity, AddedOnUtc = _clock.GetUtcNow().UtcDateTime });
-        else
-            item.Quantity = (int)newQuantity;
+            if (item is null)
+                cart.Items.Add(new CartItem { ProductId = product.Id, Quantity = (int)newQuantity, AddedOnUtc = _clock.GetUtcNow().UtcDateTime });
+            else
+                item.Quantity = (int)newQuantity;
+            return true;
+        }, cancellationToken);
 
-        await SaveCartAsync(cart, cancellationToken);
         return await BuildCartAsync(cart, cancellationToken);
     }
 
@@ -68,36 +70,42 @@ public sealed class CartService : ICartService
     {
         await _updateValidator.ValidateAndThrowAsync(request, cancellationToken);
 
-        var cart = await LoadCartAsync(cancellationToken);
-        var item = cart.FindItem(productId) ?? throw new NotFoundException("Cart item", productId);
-        var product = await GetPurchasableProductAsync(productId, cancellationToken);
+        Product? product = null;
+        var cart = await ChangeCartAsync(async cart =>
+        {
+            var item = cart.FindItem(productId) ?? throw new NotFoundException("Cart item", productId);
+            product ??= await GetPurchasableProductAsync(productId, cancellationToken);
 
-        await EnsureQuantityAllowedAsync(product, request.Quantity, cancellationToken);
-        item.Quantity = request.Quantity;
+            await EnsureQuantityAllowedAsync(product, request.Quantity, cancellationToken);
+            item.Quantity = request.Quantity;
+            return true;
+        }, cancellationToken);
 
-        await SaveCartAsync(cart, cancellationToken);
         return await BuildCartAsync(cart, cancellationToken);
     }
 
     public async Task<CartDto> RemoveItemAsync(string productId, CancellationToken cancellationToken = default)
     {
-        var cart = await LoadCartAsync(cancellationToken);
-        var item = cart.FindItem(productId) ?? throw new NotFoundException("Cart item", productId);
+        var cart = await ChangeCartAsync(cart =>
+        {
+            var item = cart.FindItem(productId) ?? throw new NotFoundException("Cart item", productId);
+            cart.Items.Remove(item);
+            return Task.FromResult(true);
+        }, cancellationToken);
 
-        cart.Items.Remove(item);
-
-        await SaveCartAsync(cart, cancellationToken);
         return await BuildCartAsync(cart, cancellationToken);
     }
 
     public async Task ClearAsync(CancellationToken cancellationToken = default)
     {
-        var cart = await LoadCartAsync(cancellationToken);
-        if (cart.Items.Count == 0)
-            return;
+        await ChangeCartAsync(cart =>
+        {
+            if (cart.Items.Count == 0)
+                return Task.FromResult(false);
 
-        cart.Items.Clear();
-        await SaveCartAsync(cart, cancellationToken);
+            cart.Items.Clear();
+            return Task.FromResult(true);
+        }, cancellationToken);
     }
 
     private async Task<Cart> LoadCartAsync(CancellationToken cancellationToken)
@@ -107,19 +115,23 @@ public sealed class CartService : ICartService
             ?? new Cart { UserId = userId };
     }
 
-    private async Task SaveCartAsync(Cart cart, CancellationToken cancellationToken)
+    /// <summary>
+    /// Reads the cart, applies <paramref name="change"/> and saves it only if nobody else wrote it in the
+    /// meantime; otherwise starts again from the fresh copy. The change returns false when there is
+    /// nothing to save.
+    /// </summary>
+    private async Task<Cart> ChangeCartAsync(Func<Cart, Task<bool>> change, CancellationToken cancellationToken)
     {
-        var now = _clock.GetUtcNow().UtcDateTime;
+        for (var attempt = 1; ; attempt++)
+        {
+            var cart = await LoadCartAsync(cancellationToken);
+            if (!await change(cart) || await CartWriter.TrySaveAsync(cart, _carts, _clock, cancellationToken))
+                return cart;
 
-        if (string.IsNullOrEmpty(cart.Id))
-        {
-            cart.CreatedOnUtc = now;
-            await _carts.InsertAsync(cart, cancellationToken);
-        }
-        else
-        {
-            cart.UpdatedOnUtc = now;
-            await _carts.UpdateAsync(cart, cancellationToken);
+            if (attempt == CartWriter.MaxAttempts)
+                throw new ConflictException("cart_conflict", "Your cart was changed by another request. Please try again.");
+
+            await CartWriter.BackOffAsync(attempt, cancellationToken);
         }
     }
 

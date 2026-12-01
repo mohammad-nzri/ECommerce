@@ -34,6 +34,23 @@ public abstract class ConsistencyTests : IntegrationTestBase
         Factory.Collection("orders").CountDocumentsAsync(filter ?? Builders<BsonDocument>.Filter.Empty);
 
     [SkippableFact]
+    public async Task Parallel_adds_to_a_new_cart_keep_every_line()
+    {
+        SkipWhenMongoIsUnavailable();
+        var products = new List<ProductResult>();
+        for (var i = 0; i < 6; i++)
+            products.Add(await CreateProductAsync(stock: 10));
+        var customer = await RegisterAsync();
+        using var client = CreateClient(customer.AccessToken);
+
+        var responses = await Task.WhenAll(products.Select(p => AddToCartAsync(client, p.Id, 1)));
+
+        responses.Should().OnlyContain(r => r.StatusCode == HttpStatusCode.OK);
+        var cart = await client.GetFromJsonAsync<System.Text.Json.JsonElement>("/api/cart");
+        cart.GetProperty("items").GetArrayLength().Should().Be(products.Count);
+    }
+
+    [SkippableFact]
     public async Task Parallel_orders_for_the_last_unit_sell_it_exactly_once()
     {
         SkipWhenMongoIsUnavailable();

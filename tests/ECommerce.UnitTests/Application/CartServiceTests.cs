@@ -10,7 +10,7 @@ namespace ECommerce.UnitTests.Application;
 
 public class CartServiceTests
 {
-    private readonly InMemoryRepository<Cart> _carts = new();
+    private readonly RacingCartRepository _carts = new();
     private readonly InMemoryProductRepository _products = new();
     private readonly FakeSettingService _settings = new();
 
@@ -100,5 +100,33 @@ public class CartServiceTests
 
         await act.Should().ThrowAsync<Exception>();
         _carts.Documents.Single().Items.Single().Quantity.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task A_line_added_by_a_parallel_request_is_not_lost()
+    {
+        var service = CreateService();
+        await service.AddItemAsync(new AddCartItemRequest { ProductId = "p1", Quantity = 1 });
+        _carts.BeforeNextUpdate(cart => cart.Items.Add(new CartItem { ProductId = "p2", Quantity = 2 }));
+
+        var result = await service.AddItemAsync(new AddCartItemRequest { ProductId = "p1", Quantity = 1 });
+
+        result.Items.Should().HaveCount(2);
+        var stored = _carts.Documents.Single();
+        stored.Items.Single(i => i.ProductId == "p1").Quantity.Should().Be(2);
+        stored.Items.Single(i => i.ProductId == "p2").Quantity.Should().Be(2);
+    }
+
+    [Fact]
+    public async Task A_removal_does_not_undo_a_parallel_change()
+    {
+        var service = CreateService();
+        await service.AddItemAsync(new AddCartItemRequest { ProductId = "p1", Quantity = 1 });
+        await service.AddItemAsync(new AddCartItemRequest { ProductId = "p2", Quantity = 1 });
+        _carts.BeforeNextUpdate(cart => cart.Items.Single(i => i.ProductId == "p2").Quantity = 5);
+
+        await service.RemoveItemAsync("p1");
+
+        _carts.Documents.Single().Items.Should().ContainSingle().Which.Quantity.Should().Be(5);
     }
 }

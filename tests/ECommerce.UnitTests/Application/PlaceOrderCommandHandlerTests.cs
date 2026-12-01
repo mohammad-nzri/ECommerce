@@ -19,7 +19,7 @@ public class PlaceOrderCommandHandlerTests
     private const string UserId = "user-1";
 
     private readonly InMemoryRepository<Order> _orders = new();
-    private readonly InMemoryRepository<Cart> _carts = new();
+    private readonly RacingCartRepository _carts = new();
     private readonly InMemoryProductRepository _products = new();
     private readonly FakeUnitOfWork _unitOfWork = new();
     private readonly FakeSettingService _settings = new();
@@ -193,5 +193,26 @@ public class PlaceOrderCommandHandlerTests
 
         (await act.Should().ThrowAsync<DomainException>()).Which.Code.Should().Be("invalid_order_total");
         (await _products.GetByIdAsync("free"))!.StockQuantity.Should().Be(5);
+    }
+
+    [Fact]
+    public async Task Items_added_while_the_order_is_placed_stay_in_the_cart()
+    {
+        GivenProduct("p1", 30m, 5);
+        GivenProduct("p2", 10m, 5);
+        GivenCart(("p1", 1));
+        _carts.AfterNextRead(cart =>
+        {
+            cart.Items.Single(i => i.ProductId == "p1").Quantity = 3;
+            cart.Items.Add(new CartItem { ProductId = "p2", Quantity = 2 });
+        });
+
+        var result = await CreateHandler().Handle(Command(), CancellationToken.None);
+
+        result.Order.Items.Should().ContainSingle().Which.Quantity.Should().Be(1);
+        var left = _carts.Documents.Single().Items;
+        left.Should().HaveCount(2);
+        left.Single(i => i.ProductId == "p1").Quantity.Should().Be(2, "only the ordered unit leaves the cart");
+        left.Single(i => i.ProductId == "p2").Quantity.Should().Be(2);
     }
 }

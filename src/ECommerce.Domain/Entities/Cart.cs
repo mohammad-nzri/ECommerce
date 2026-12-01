@@ -12,6 +12,12 @@ public class Cart : BaseEntity
 
     public List<CartItem> Items { get; set; } = [];
 
+    /// <summary>
+    /// Incremented on every write; writers only replace the cart when it still has the version they
+    /// read. Carts stored before this field existed have none (<c>null</c>).
+    /// </summary>
+    public int? Version { get; set; }
+
     public CartItem? FindItem(string productId) => Items.Find(i => i.ProductId == productId);
 
     public int TotalQuantity => Items.Sum(i => i.Quantity);

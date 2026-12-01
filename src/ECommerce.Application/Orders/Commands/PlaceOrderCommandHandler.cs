@@ -149,9 +149,7 @@ public sealed class PlaceOrderCommandHandler : IRequestHandler<PlaceOrderCommand
                 await _orders.InsertAsync(order, ct);
                 orderSaved = true;
 
-                cart.Items.Clear();
-                cart.UpdatedOnUtc = now;
-                await ClearCartAsync(cart, ct);
+                await RemoveOrderedItemsAsync(command.UserId, order.Items, ct);
 
                 return order;
             }, cancellationToken);
@@ -237,25 +235,54 @@ public sealed class PlaceOrderCommandHandler : IRequestHandler<PlaceOrderCommand
     }
 
     /// <summary>
-    /// Without a transaction the order is the commit point: once it is stored, emptying the cart is
-    /// best effort and a failure there must not undo the order.
+    /// Takes the ordered quantities out of the cart, leaving anything that was added while the order
+    /// was being placed. Without a transaction the order is the commit point: once it is stored,
+    /// updating the cart is best effort and a failure there must not undo the order.
     /// </summary>
-    private async Task ClearCartAsync(Cart cart, CancellationToken cancellationToken)
+    private async Task RemoveOrderedItemsAsync(string userId, IReadOnlyCollection<OrderItem> ordered, CancellationToken cancellationToken)
     {
         if (_unitOfWork.SupportsTransactions)
         {
-            await _carts.UpdateAsync(cart, cancellationToken);
+            await TryRemoveOrderedItemsAsync(userId, ordered, cancellationToken);
             return;
         }
 
         try
         {
-            await _carts.UpdateAsync(cart, cancellationToken);
+            await TryRemoveOrderedItemsAsync(userId, ordered, cancellationToken);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            _logger.LogError(ex, "Order placed but the cart of user {UserId} could not be emptied", cart.UserId);
+            _logger.LogError(ex, "Order placed but the cart of user {UserId} could not be updated", userId);
         }
+    }
+
+    private async Task TryRemoveOrderedItemsAsync(string userId, IReadOnlyCollection<OrderItem> ordered, CancellationToken cancellationToken)
+    {
+        for (var attempt = 1; attempt <= CartWriter.MaxAttempts; attempt++)
+        {
+            var cart = await _carts.FirstOrDefaultAsync(c => c.UserId == userId, cancellationToken);
+            if (cart is null)
+                return;
+
+            foreach (var line in ordered)
+            {
+                var item = cart.FindItem(line.ProductId);
+                if (item is null)
+                    continue;
+
+                item.Quantity -= line.Quantity;
+                if (item.Quantity <= 0)
+                    cart.Items.Remove(item);
+            }
+
+            if (await CartWriter.TrySaveAsync(cart, _carts, _clock, cancellationToken))
+                return;
+
+            await CartWriter.BackOffAsync(attempt, cancellationToken);
+        }
+
+        throw new ConflictException("cart_conflict", "Your cart was changed while the order was placed. Please try again.");
     }
 
     private async Task ReleaseIfNeededAsync(List<OrderItem> reserved, bool orderSaved)
